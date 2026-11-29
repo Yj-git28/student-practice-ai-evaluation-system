@@ -7,8 +7,10 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.example.backend.system.mapper.SysPermissionMapper;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -20,7 +22,13 @@ import static org.mockito.Mockito.when;
 class PermissionCoverageCheckerTest {
 
     private final RequestMappingHandlerMapping mapping = mock(RequestMappingHandlerMapping.class);
-    private final PermissionCoverageChecker checker = new PermissionCoverageChecker(mapping);
+    private final SysPermissionMapper permissionMapper = mock(SysPermissionMapper.class);
+    private final PermissionCoverageChecker checker = new PermissionCoverageChecker(mapping, permissionMapper);
+
+    @org.junit.jupiter.api.BeforeEach
+    void stubMapper() {
+        when(permissionMapper.selectAll()).thenReturn(List.of());
+    }
 
     @Test
     @DisplayName("接口没有 @PreAuthorize/@RequiresPerm/@PublicApi → 拒绝启动")

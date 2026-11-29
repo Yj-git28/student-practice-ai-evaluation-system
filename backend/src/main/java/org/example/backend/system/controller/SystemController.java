@@ -76,8 +76,8 @@ public class SystemController {
         return Map.of("inviteCode", ic.code(), "remainingSeconds", remainingSeconds);
     }
 
-    /** 仅 ADMIN：用户列表，支持关键词 / 角色 / 年级 / 班级筛选 */
-    @PreAuthorize("hasRole('ADMIN')")
+    /** 用户列表：按 user:list 权限码放行（与新增/编辑等写接口口径一致，不再按 ADMIN 角色硬拦） */
+    @PreAuthorize("hasAuthority('user:list')")
     @GetMapping("/users")
     public R<List<Map<String, Object>>> userList(@RequestParam(required = false) String keyword,
                                                  @RequestParam(required = false) Long roleId,
@@ -131,8 +131,8 @@ public class SystemController {
         return R.ok(userAdminService.importUsers(rows));
     }
 
-    /** 仅 ADMIN：班级列表（含年级），用于筛选与编辑下拉框 */
-    @PreAuthorize("hasRole('ADMIN')")
+    /** 班级列表（含年级），用于用户/班级管理页筛选与下拉框；按用户或班级相关权限码放行 */
+    @PreAuthorize("hasAnyAuthority('user:list','class:add','class:edit','class:remove')")
     @GetMapping("/classes")
     public R<List<Map<String, Object>>> classes() {
         return R.ok(classMapper.selectAll());
@@ -165,8 +165,8 @@ public class SystemController {
         return R.ok("ok");
     }
 
-    /** 仅 ADMIN：年级列表 */
-    @PreAuthorize("hasRole('ADMIN')")
+    /** 年级列表（班级筛选下拉的参考数据），口径与班级列表一致 */
+    @PreAuthorize("hasAnyAuthority('user:list','class:add','class:edit','class:remove')")
     @GetMapping("/grades")
     public R<List<String>> grades() {
         return R.ok(classMapper.selectGrades());

@@ -31,18 +31,6 @@ public class TrainingService {
         this.cache = cache;
     }
 
-    /** 发布：教师只能发布自己的实训；ADMIN/公共实训(teacher_id IS NULL) 也能发布 */
-    public void publish(Long trainingId, Long teacherId, String roleCode) {
-        if ("ADMIN".equals(roleCode)) {
-            if (!mapper.exists(trainingId)) {
-                throw new BizException(4031, "实训不存在或无权操作");
-            }
-        } else if (!mapper.existsOwnedBy(trainingId, teacherId)) {
-            throw new BizException(4031, "实训不存在或无权操作");
-        }
-        mapper.publish(trainingId);
-    }
-
     /** 教师口径统计；teacherId 为 null 时统计全量（ADMIN） */
     public Map<String, Object> stat(Long teacherId) {
         return mapper.stat(teacherId);

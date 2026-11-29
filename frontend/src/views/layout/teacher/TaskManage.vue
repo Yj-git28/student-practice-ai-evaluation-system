@@ -3,7 +3,7 @@
     <template #header>
       <div class="header">
         <span>实训任务管理</span>
-        <el-button type="primary" v-has-perm="'training:add'" @click="openCreate">新增任务</el-button>
+        <el-button type="primary" v-has-perm="['training:add','training:publish']" @click="openCreate">新增实训</el-button>
       </div>
     </template>
 
@@ -15,7 +15,6 @@
       <el-form-item label="状态">
         <el-select v-model="filters.status" style="width:130px">
           <el-option label="全部" value=""/>
-          <el-option label="草稿" :value="0"/>
           <el-option label="已发布" :value="1"/>
         </el-select>
       </el-form-item>
@@ -54,8 +53,6 @@
       <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" v-has-perm="'training:edit'" @click="openEdit(row)">编辑</el-button>
-          <el-button v-if="row.status !== 1" v-has-perm="'training:publish'" link type="success"
-                     @click="publishTask(row)">发布</el-button>
           <el-button link type="danger" v-has-perm="'training:remove'" @click="removeTask(row)">删除</el-button>
         </template>
       </el-table-column>
@@ -106,7 +103,7 @@
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" v-has-perm="['training:add','training:edit']" @click="saveTask">保存</el-button>
+        <el-button type="primary" :loading="saving" v-has-perm="['training:add','training:edit','training:publish']" @click="saveTask">保存</el-button>
       </template>
     </el-dialog>
   </el-card>
@@ -275,23 +272,6 @@ async function saveTask() {
   } finally {
     saving.value = false
   }
-}
-
-async function publishTask(row) {
-  try {
-    await ElMessageBox.confirm(`确定发布实训任务「${row.trainingName}」吗？发布后学生可见。`, '发布任务', {
-      type: 'warning'
-    })
-  } catch (e) { return }
-  try {
-    const res = await request.post(`/training/${row.trainingId}/publish`)
-    if (res.code === 200) {
-      ElMessage.success('已发布')
-      loadList()
-    } else {
-      ElMessage.error(res.msg || '发布失败')
-    }
-  } catch (e) { /* 拦截器已处理 */ }
 }
 
 async function removeTask(row) {

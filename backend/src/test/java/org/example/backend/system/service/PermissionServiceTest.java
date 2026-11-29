@@ -6,6 +6,7 @@ import org.example.backend.system.entity.SysRole;
 import org.example.backend.system.entity.SysUser;
 import org.example.backend.system.mapper.SysPermissionMapper;
 import org.example.backend.system.mapper.SysUserMapper;
+import org.example.backend.system.mapper.SysUserRoleMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ import static org.mockito.Mockito.*;
 class PermissionServiceTest {
 
     @Mock SysUserMapper userMapper;
+    @Mock SysUserRoleMapper userRoleMapper;
     @Mock SysPermissionMapper permissionMapper;
     @Mock PermissionCacheService cache;
 
@@ -34,7 +36,7 @@ class PermissionServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new PermissionService(userMapper, permissionMapper, cache);
+        service = new PermissionService(userMapper, userRoleMapper, permissionMapper, cache);
     }
 
     @Test
@@ -54,7 +56,7 @@ class PermissionServiceTest {
         role.setDataScope(2);
 
         when(userMapper.selectById(1L)).thenReturn(Optional.of(user));
-        when(userMapper.selectRoleByUserId(1L)).thenReturn(Optional.of(role));
+        when(userRoleMapper.selectRolesByUserId(1L)).thenReturn(List.of(role));
         when(permissionMapper.selectByUserId(1L)).thenReturn(List.of(perm("training:list")));
         when(permissionMapper.selectPersonalByUserId(1L)).thenReturn(List.of(perm("config:list")));
 
@@ -79,7 +81,7 @@ class PermissionServiceTest {
         role.setDataScope(null);
 
         when(userMapper.selectById(2L)).thenReturn(Optional.of(user));
-        when(userMapper.selectRoleByUserId(2L)).thenReturn(Optional.of(role));
+        when(userRoleMapper.selectRolesByUserId(2L)).thenReturn(List.of(role));
         when(permissionMapper.selectByUserId(2L)).thenReturn(List.of());
         when(permissionMapper.selectPersonalByUserId(2L)).thenReturn(List.of());
 

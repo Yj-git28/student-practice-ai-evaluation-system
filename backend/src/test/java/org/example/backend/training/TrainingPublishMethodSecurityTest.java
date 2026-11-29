@@ -1,10 +1,9 @@
 package org.example.backend.training;
 
-import org.example.backend.security.SecurityConfig;
-
 import org.example.backend.config.DataScopeResolver;
 import org.example.backend.security.LoginUser;
 import org.example.backend.training.controller.TrainingController;
+import org.example.backend.training.dto.TrainingSaveDTO;
 import org.example.backend.training.service.TrainingService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -21,14 +20,15 @@ import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.Set;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 
 /**
  * 越权测试：验证 @PreAuthorize 真的拦住人。
- * 用真实的方法安全拦截器（不是 mock），学生缺 training:publish → AccessDeniedException，
- * 该异常由 SecurityConfig 的 accessDeniedHandler 映射为 HTTP 403。
+ * 用真实的方法安全拦截器（不是 mock）。实训已合并为「新增即发布」：
+ * 创建接口鉴权合并 training:add / training:publish，任一码即可创建；
+ * 学生缺这两个码 → AccessDeniedException，由 SecurityConfig 的 accessDeniedHandler 映射为 HTTP 403。
  */
 class TrainingPublishMethodSecurityTest {
 
@@ -62,30 +62,32 @@ class TrainingPublishMethodSecurityTest {
     }
 
     @Test
-    @DisplayName("学生没有 training:publish → 调发布接口被拒（403）")
-    void studentCannotPublish() {
+    @DisplayName("学生没有 training:add / training:publish → 调创建接口被拒（403）")
+    void studentCannotCreate() {
         try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext(TestConfig.class)) {
             TrainingController controller = ctx.getBean(TrainingController.class);
             LoginUser student = loginUser(9L, "STUDENT", "training:submit");
             authenticate(student);
 
-            assertThatThrownBy(() -> controller.publish(1L, student))
+            assertThatThrownBy(() -> controller.create(new TrainingSaveDTO(), student))
                     .isInstanceOf(AccessDeniedException.class);
         }
     }
 
     @Test
-    @DisplayName("教师有 training:publish → 发布成功，且归属校验用的是当前登录人")
-    void teacherCanPublish() {
+    @DisplayName("教师有 training:add → 创建成功（新增即发布），归属校验下沉到 Service")
+    void teacherCanCreate() {
         try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext(TestConfig.class)) {
             TrainingController controller = ctx.getBean(TrainingController.class);
             TrainingService service = ctx.getBean(TrainingService.class);
-            LoginUser teacher = loginUser(5L, "TEACHER", "training:publish", "training:list");
+            LoginUser teacher = loginUser(5L, "TEACHER", "training:add", "training:list");
             authenticate(teacher);
 
-            controller.publish(1L, teacher);
+            TrainingSaveDTO dto = new TrainingSaveDTO();
+            dto.setTrainingName("Java Web 实训");
+            controller.create(dto, teacher);
 
-            verify(service).publish(1L, 5L, "TEACHER");
+            verify(service).create(any(TrainingSaveDTO.class), Mockito.eq(teacher));
         }
     }
 
@@ -95,7 +97,7 @@ class TrainingPublishMethodSecurityTest {
         try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext(TestConfig.class)) {
             TrainingController controller = ctx.getBean(TrainingController.class);
             TrainingService service = ctx.getBean(TrainingService.class);
-            LoginUser teacher = loginUser(5L, "TEACHER", "training:publish");
+            LoginUser teacher = loginUser(5L, "TEACHER", "training:remove");
             authenticate(teacher);
 
             controller.delete(1L, teacher);

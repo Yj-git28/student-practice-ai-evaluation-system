@@ -96,8 +96,38 @@ public class PermissionService {
         }
     }
 
+    /**
+     * 组装用户可见菜单（perm_type=1）。
+     * 口径：角色直接授权的菜单 ∪ 个人附加权限；仅为个人附加权限向上补齐祖先菜单，
+     * 否则单独授予的按钮会落到没有入口的页面上。角色按钮的父菜单属于角色授权口径，不在此兜底。
+     */
     public List<SysPermission> menusOf(Long userId) {
-        return permissionMapper.selectMenusByUserId(userId);
+        List<SysPermission> all = permissionMapper.selectAll();
+        Map<Long, SysPermission> byId = all.stream()
+                .collect(Collectors.toMap(SysPermission::getPermissionId, p -> p, (a, b) -> a));
+
+        Set<Long> roleGranted = new LinkedHashSet<>();
+        permissionMapper.selectByUserId(userId).forEach(p -> roleGranted.add(p.getPermissionId()));
+        Set<Long> personalGranted = new LinkedHashSet<>();
+        permissionMapper.selectPersonalByUserId(userId).forEach(p -> personalGranted.add(p.getPermissionId()));
+
+        Set<Long> visible = new LinkedHashSet<>(roleGranted);
+        visible.addAll(personalGranted);
+
+        // 仅为个人附加权限向上补齐祖先菜单链
+        for (Long id : personalGranted) {
+            SysPermission node = byId.get(id);
+            Long parentId = node == null ? null : node.getParentId();
+            while (parentId != null && parentId > 0) {
+                if (!visible.add(parentId)) break; // 已纳入，向上链条此前已处理
+                SysPermission parent = byId.get(parentId);
+                parentId = parent == null ? null : parent.getParentId();
+            }
+        }
+
+        return all.stream()
+                .filter(p -> Integer.valueOf(1).equals(p.getPermType()) && visible.contains(p.getPermissionId()))
+                .collect(Collectors.toList());
     }
 
     public void evict(Long userId) {

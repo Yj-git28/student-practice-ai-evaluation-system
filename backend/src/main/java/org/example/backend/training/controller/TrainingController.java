@@ -47,8 +47,9 @@ public class TrainingController {
         return R.ok(trainingService.detail(trainingId, user));
     }
 
-    /** 新增实训：教师创建归属自己；ADMIN 可创建公共实训（年级/全校） */
-    @PreAuthorize("hasAuthority('training:add')")
+    /** 新增实训（新增即发布）：教师创建归属自己；ADMIN 可创建公共实训（年级/全校）。
+     *  鉴权合并 training:add 与 training:publish：任一码即可创建并发布。 */
+    @PreAuthorize("hasAnyAuthority('training:add','training:publish')")
     @PostMapping
     public R<Long> create(@RequestBody TrainingSaveDTO dto,
                           @AuthenticationPrincipal LoginUser user) {
@@ -73,14 +74,6 @@ public class TrainingController {
         return R.ok(null);
     }
 
-    @PreAuthorize("hasAuthority('training:publish')")
-    @PostMapping("/{trainingId}/publish")
-    public R<Void> publish(@PathVariable Long trainingId,
-                           @AuthenticationPrincipal LoginUser user) {
-        trainingService.publish(trainingId, user.getUserId(), user.getRoleCode());
-        return R.ok(null);
-    }
-
     @PreAuthorize("hasAuthority('training:list') and hasAuthority('evaluation:list')")
     @GetMapping("/stat")
     public R<Map<String, Object>> stat(@AuthenticationPrincipal LoginUser user) {
@@ -91,8 +84,8 @@ public class TrainingController {
         return R.ok(trainingService.stat(teacherId));
     }
 
-    /** 可选年级列表（用于管理员发布"年级公共"实训时选择） */
-    @PreAuthorize("hasAnyRole('TEACHER','ADMIN')")
+    /** 可选年级列表（用于发布"年级公共"实训时选择），按实训查看权限码放行 */
+    @PreAuthorize("hasAnyAuthority('training:list','training:my-list')")
     @GetMapping("/grades")
     public R<List<String>> grades() {
         List<String> grades = jdbc.sql(

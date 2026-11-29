@@ -58,9 +58,10 @@
       <el-table-column prop="className" label="班级" min-width="150">
         <template #default="{ row }">{{ row.className || '-' }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="200" fixed="right">
+      <el-table-column label="操作" width="260" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" v-has-perm="'user:edit'" @click="openEdit(row)">编辑</el-button>
+          <el-button link type="primary" v-has-perm="'permission:grant'" @click="openPerm(row)">权限</el-button>
           <el-button link type="warning" v-has-perm="'user:resetpwd'" @click="resetPwd(row)">重置密码</el-button>
           <el-button link type="danger" v-has-perm="'user:remove'" @click="removeUser(row)">删除</el-button>
         </template>
@@ -163,6 +164,9 @@
       </el-table>
       <div class="total-tip">共 {{ classes.length }} 个班级；删除前需先移除班级下的账号</div>
     </el-dialog>
+
+    <!-- 单用户权限分配 -->
+    <UserPermDialog v-model:visible="permVisible" :user="currentPermUser" @saved="loadList"/>
   </el-card>
 </template>
 
@@ -170,6 +174,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import request from '@/utils/request'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import UserPermDialog from '@/components/admin/UserPermDialog.vue'
 
 // 角色选项从后端 /system/roles 拉取；兜底内置三角色，防止接口异常时下拉为空
 const roleOptions = ref([
@@ -342,6 +347,15 @@ async function saveUser() {
   } finally {
     saving.value = false
   }
+}
+
+/* ---------- 单用户权限分配 ---------- */
+const permVisible = ref(false)
+const currentPermUser = ref(null)
+
+function openPerm(row) {
+  currentPermUser.value = row
+  permVisible.value = true
 }
 
 async function resetPwd(row) {

@@ -87,11 +87,12 @@ public class TrainingMapper {
     }
 
     public void insert(TrainingSaveDTO dto, Long teacherId) {
+        // 新增即发布：创建落库即为已发布（status=1），不再保留草稿环节
         jdbc.sql("""
                 INSERT INTO training(training_name, teacher_id, start_time, end_time, description,
                                      status, scope_type, scope_value)
                 VALUES (:name, :teacherId, NULLIF(:startTime, ''), NULLIF(:endTime, ''), :description,
-                        0, COALESCE(:scopeType, 1), :scopeValue)
+                        1, COALESCE(:scopeType, 1), :scopeValue)
                 """)
                 .param("name", dto.getTrainingName())
                 .param("teacherId", teacherId)
@@ -129,11 +130,6 @@ public class TrainingMapper {
                 .update();
     }
 
-    /** 发布：status 置 1（0 未发布 / 1 已发布） */
-    public int publish(Long trainingId) {
-        return jdbc.sql("UPDATE training SET status = 1 WHERE training_id = :tid")
-                .param("tid", trainingId).update();
-    }
 
     public int deleteResults(Long trainingId) {
         return jdbc.sql("DELETE FROM train_result WHERE training_id = :tid")

@@ -91,7 +91,7 @@ GROUP BY r.role_id, r.role_code, r.role_name, r.data_scope;
 
 菜单（perm_type=1）：`training:list`、`ai:list`、`training:submit-page`、`evaluation:list`、`user:list`、`config:list`、`training:my-list`、`permission:manage`、`chat:list`。
 
-按钮（perm_type=2）：`training:publish`（发布实训，挂在“实训管理”下）、`training:submit`（提交作业，挂在“实训管理”下）。
+按钮（perm_type=2）：`training:add`（新增实训，新增即发布）、`training:edit`（编辑）、`training:remove`（删除）、`training:publish`（发布实训，已并入新增入口鉴权：`training:add` / `training:publish` 任一码即可创建并发布）、`training:submit`（提交作业，挂在“实训管理”下）。
 
 内置角色：`ADMIN`（管理员，data_scope=1）、`TEACHER`（教师，3）、`STUDENT`（学生，3）。
 
@@ -213,7 +213,7 @@ GROUP BY r.role_id, r.role_code, r.role_name, r.data_scope;
 | `permission:remove` | 删除权限 | `PermissionAdminController.delete` | PermissionManage 删除 |
 | `permission:grant` | 保存授权 | `PermissionAdminController.assign` | PermissionManage 保存授权 |
 
-沿用既有按钮码：`training:publish`（发布实训）、`training:submit`（学生提交成果）。
+沿用既有按钮码：`training:add`（新增实训，新增即发布）、`training:publish`（发布实训，鉴权已与 `training:add` 合并到创建入口）、`training:submit`（学生提交成果）。
 
 ### 7.2 角色授权（V12 SQL，幂等 INSERT IGNORE）
 
@@ -309,7 +309,7 @@ GROUP BY r.role_id, r.role_code, r.role_name, r.data_scope;
 
 ### 8.7 仍属遗留的缺口（本轮未落地）
 
-- 个人附加权限 `sys_user_permission` 尚无前端写入口（后端读取并集、级联清理已具备）。
+- ~~个人附加权限 `sys_user_permission` 尚无前端写入口~~（已补齐：见《个人权限单独授权》，后端 `/api/system/permission/users/{userId}` + 前端「用户授权 / 分配权限」弹窗）。
 - 前端按钮级无路由二次兜底（指令控制显隐，路由守卫只校验菜单）。
 - `perm_type=3` 接口元数据尚未在库内逐条登记。
 - 角色新增/编辑/删除的前端管理页面未做（后端 CRUD 接口已就位）。

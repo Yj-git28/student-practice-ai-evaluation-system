@@ -22,8 +22,8 @@ public class TrainingResultController {
         this.service = service;
     }
 
-    /** 实训结果分页：仅教师和管理员可查，学生用 /api/result/my 看自己的 */
-    @PreAuthorize("hasAnyRole('TEACHER','ADMIN')")
+    /** 实训结果分页：按复核相关权限码放行（学生本人记录走 /api/result/my）；数据范围由服务层按身份过滤 */
+    @PreAuthorize("hasAnyAuthority('evaluation:list','evaluation:review','ai:list')")
     @GetMapping("/page")
     public R<Map<String, Object>> page(@AuthenticationPrincipal LoginUser user,
                                        @RequestParam(defaultValue = "1") int page,

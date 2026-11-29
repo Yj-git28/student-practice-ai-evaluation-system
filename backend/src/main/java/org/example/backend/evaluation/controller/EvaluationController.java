@@ -21,8 +21,8 @@ public class EvaluationController {
         this.service = service;
     }
 
-    /** 班级实训数据统计：总人数、已提交、完成率、平均分、四项指标 */
-    @PreAuthorize("hasAnyRole('TEACHER','ADMIN')")
+    /** 班级实训数据统计：总人数、已提交、完成率、平均分、四项指标。按 evaluation:list / evaluation:review 权限码放行，数据范围仍由服务层按身份过滤 */
+    @PreAuthorize("hasAnyAuthority('evaluation:list','evaluation:review')")
     @GetMapping("/stat")
     public R<Map<String, Object>> stat(@AuthenticationPrincipal LoginUser user) {
         return R.ok(service.stat(user));

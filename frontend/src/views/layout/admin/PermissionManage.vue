@@ -58,6 +58,33 @@
         </el-row>
       </el-tab-pane>
 
+      <!-- ============ 用户授权（单用户权限单独修改） ============ -->
+      <el-tab-pane label="用户授权" name="user">
+        <div class="perm-toolbar">
+          <span class="user-tip">点击账号后的「分配权限」，可在角色权限之外单独追加 / 回收该用户的附加权限。</span>
+          <el-button @click="loadUsers">刷新</el-button>
+        </div>
+        <el-table :data="userTable" border v-loading="userLoading" highlight-current-row>
+          <el-table-column prop="userId" label="ID" width="70"/>
+          <el-table-column prop="username" label="账号" min-width="120"/>
+          <el-table-column prop="realName" label="姓名" min-width="100"/>
+          <el-table-column label="角色" min-width="140">
+            <template #default="{ row }">
+              <el-tag size="small" type="warning">{{ row.roleName || '-' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="email" label="邮箱" min-width="180">
+            <template #default="{ row }">{{ row.email || '-' }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="130" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" v-has-perm="'permission:grant'"
+                         @click="openPerm(row)">分配权限</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
       <!-- ============ 权限项维护 ============ -->
       <el-tab-pane label="权限项维护" name="perm">
         <div class="perm-toolbar">
@@ -123,6 +150,9 @@
         <el-button type="primary" :loading="saving" v-has-perm="['permission:create','permission:edit']" @click="savePerm">确定</el-button>
       </template>
     </el-dialog>
+
+    <!-- 单用户权限分配 -->
+    <UserPermDialog v-model:visible="permVisible" :user="currentPermUser" @saved="loadUsers"/>
   </el-card>
 </template>
 
@@ -130,6 +160,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import request from '@/utils/request'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import UserPermDialog from '@/components/admin/UserPermDialog.vue'
 
 const TYPE_OPTIONS = [
   { label: '菜单', value: 1 },
@@ -208,6 +239,29 @@ async function saveGrant() {
   } finally {
     granting.value = false
   }
+}
+
+/* ---------- 用户授权（单用户权限单独修改） ---------- */
+const userTable = ref([])
+const userLoading = ref(false)
+const permVisible = ref(false)
+const currentPermUser = ref(null)
+
+async function loadUsers() {
+  userLoading.value = true
+  try {
+    const res = await request.get('/system/users')
+    if (res.code === 200) userTable.value = res.data || []
+  } catch (e) {
+    ElMessage.error('用户列表加载失败')
+  } finally {
+    userLoading.value = false
+  }
+}
+
+function openPerm(row) {
+  currentPermUser.value = row
+  permVisible.value = true
 }
 
 /* ---------- 权限项维护 ---------- */
@@ -309,6 +363,7 @@ onMounted(() => {
   loadRoles()
   loadTree()
   loadAll()
+  loadUsers()
 })
 </script>
 
@@ -347,6 +402,14 @@ onMounted(() => {
 }
 
 .perm-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   margin-bottom: 12px;
+}
+
+.user-tip {
+  color: #909399;
+  font-size: 13px;
 }
 </style>
