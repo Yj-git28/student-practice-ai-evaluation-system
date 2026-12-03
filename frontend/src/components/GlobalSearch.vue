@@ -5,7 +5,7 @@
       ref="inputRef"
       v-model="keyword"
       class="gs-input"
-      placeholder="全局搜索：实训 / 成果 / 用户…"
+      placeholder="搜索"
       clearable
       @input="onInput"
       @keydown.enter.prevent="onEnter"
@@ -33,7 +33,7 @@
           @mousedown.prevent="pickSuggest(s)"
         >
           <el-tag size="small" :type="tagType(s.type)" effect="plain">{{ typeName(s.type) }}</el-tag>
-          <span class="gs-item-text" v-html="safeHighlight(s.highlightText || escapeHtml(s.text))"></span>
+          <span class="gs-item-text" v-html="highlightText(s.text, keyword)"></span>
           <span class="gs-item-go">↵</span>
         </div>
       </div>
@@ -68,16 +68,16 @@
 
         <div v-loading="loading" class="gs-list">
           <div v-if="!loading && !items.length" class="gs-empty">没有匹配的内容，换个关键词试试</div>
-          <div v-for="(it, i) in items" :key="i" class="gs-row">
+          <div v-for="(it, i) in items" :key="i" class="gs-row" @click="openDetail(it)">
             <div class="gs-row-head">
               <el-tag size="small" :type="tagType(it.type)" effect="plain">{{ typeName(it.type) }}</el-tag>
-              <span class="gs-title" v-html="safeHighlight(it.highlightTitle || escapeHtml(it.title))"></span>
+              <span class="gs-title" v-html="highlightText(it.highlightTitle || it.title, lastKw)"></span>
             </div>
             <div class="gs-snippet">
               <span
                 v-for="(f, j) in (it.highlightContent && it.highlightContent.length ? it.highlightContent : [it.content])"
                 :key="j"
-                v-html="safeHighlight(f)"
+                v-html="highlightText(f, lastKw)"
               ></span>
             </div>
             <div class="gs-row-foot">
@@ -99,6 +99,23 @@
         </div>
       </template>
     </el-dialog>
+
+    <!-- 结果详情抽屉：点结果即可看全文，不依赖业务页面路由 -->
+    <el-drawer v-model="detailVisible" size="520px" :with-header="false">
+      <div v-if="detail" class="gs-detail">
+        <div class="gs-detail-head">
+          <el-tag size="small" :type="tagType(detail.type)" effect="plain">{{ typeName(detail.type) }}</el-tag>
+          <h3 v-html="highlightText(detail.title, lastKw)"></h3>
+        </div>
+        <div class="gs-detail-meta">
+          <span>匹配度 {{ detail.score }}</span>
+          <span v-if="detail.trainingId">所属实训 ID：{{ detail.trainingId }}</span>
+          <span v-if="detail.createTime">{{ detail.createTime }}</span>
+        </div>
+        <div class="gs-detail-body">{{ detail.content || '（该条记录没有正文）' }}</div>
+        <div class="gs-detail-tip">以上内容来自 Elasticsearch 索引中的文档，检索时直接返回，不需要再回查数据库。</div>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -123,21 +140,37 @@ const size = 10
 const type = ref('')
 const items = ref([])
 const result = reactive({ total: 0, took: 0, facets: {}, degraded: false, msg: '' })
+const detailVisible = ref(false)
+const detail = ref(null)
+
+const openDetail = it => {
+  detail.value = it
+  detailVisible.value = true
+}
 
 const TYPE_MAP = { training: '实训', result: '成果', user: '用户' }
 const typeName = t => TYPE_MAP[t] || (t ? t : '其他')
 const tagType = t => (t === 'training' ? 'primary' : t === 'result' ? 'success' : 'info')
 
-/* ---------- 安全高亮：ES 返回的 highlight 片段先转义，再只放行 <em> ---------- */
+/* ---------- 高亮：只高亮用户真正输入的关键词 ---------- */
 const escapeHtml = s => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
-const safeHighlight = s => escapeHtml(s)
-  .replace(/&lt;em(?: class=&quot;es-hl&quot;)?&gt;/g, '<em class="es-hl">')
-  .replace(/&lt;\/em&gt;/g, '</em>')
-  // smartcn 会把"实训"切成"实""训"两个词，相邻高亮需要合并成一个
-  .replace(/<\/em><em class="es-hl">/g, '')
+// ES 的 highlight 片段带 <em> 标签，先剥掉，只留纯文本
+const stripTags = s => String(s == null ? '' : s).replace(/<em[^>]*>/g, '').replace(/<\/em>/g, '')
+
+// 把关键词（多词按空格拆）在纯文本里做精确匹配并包一层 <em>，其余内容一律不高亮
+const highlightText = (s, kw) => {
+  const plain = stripTags(s)
+  const terms = String(kw || '').trim().split(/\s+/).filter(Boolean)
+  if (!terms.length) return escapeHtml(plain)
+  const pattern = terms
+    .map(t => escapeHtml(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .sort((a, b) => b.length - a.length)
+    .join('|')
+  return escapeHtml(plain).replace(new RegExp('(' + pattern + ')', 'gi'), m => `<em class="es-hl">${m}</em>`)
+}
 
 /* ---------- 输入联想（防抖 300ms + 丢弃过期响应） ---------- */
 let timer = null
@@ -162,25 +195,12 @@ const fetchSuggest = async kw => {
   try {
     const res = await request.get('/search/suggest', { params: { kw } })
     if (mySeq !== seq) return
-    suggests.value = (res.data || []).map(s => ({
-      ...s,
-      // 联想是自己拼的前缀，这里给前缀加 <em> 做视觉提示
-      highlightText: insertEm(s.text, kw)
-    }))
+    suggests.value = res.data || []
   } catch (e) {
     if (mySeq === seq) suggests.value = []
   } finally {
     if (mySeq === seq) suggestLoading.value = false
   }
-}
-
-/// 只高亮第一处前缀，且先转义再拼标签，避免 XSS
-const insertEm = (text, kw) => {
-  const t = String(text || '')
-  const idx = t.toLowerCase().indexOf(String(kw).toLowerCase())
-  if (idx < 0) return escapeHtml(t)
-  return escapeHtml(t.slice(0, idx)) + '<em class="es-hl">' +
-    escapeHtml(t.slice(idx, idx + kw.length)) + '</em>' + escapeHtml(t.slice(idx + kw.length))
 }
 
 const openPanel = () => {
@@ -374,6 +394,12 @@ onBeforeUnmount(() => document.removeEventListener('click', onClickOutside))
 .gs-row {
   padding: 12px 4px;
   border-bottom: 1px dashed #f0f0f0;
+  cursor: pointer;
+  transition: background .15s;
+}
+
+.gs-row:hover {
+  background: #f7f9fc;
 }
 
 .gs-row-head {
@@ -408,6 +434,45 @@ onBeforeUnmount(() => document.removeEventListener('click', onClickOutside))
   padding-top: 10px;
 }
 
+.gs-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gs-detail-head h3 {
+  margin: 0;
+  font-size: 17px;
+  color: #1f2329;
+}
+
+.gs-detail-meta {
+  margin-top: 10px;
+  display: flex;
+  gap: 16px;
+  font-size: 12px;
+  color: #8a919e;
+}
+
+.gs-detail-body {
+  margin-top: 16px;
+  padding: 14px;
+  background: #f7f8fa;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: #333;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.gs-detail-tip {
+  margin-top: 14px;
+  font-size: 12px;
+  color: #a3a9b3;
+}
+
 .gs-fade-enter-active,
 .gs-fade-leave-active {
   transition: opacity .15s;
@@ -422,10 +487,10 @@ onBeforeUnmount(() => document.removeEventListener('click', onClickOutside))
 <style>
 /* 高亮样式要全局生效：v-html 内容不受 scoped 影响 */
 .es-hl {
-  color: #e6a23c;
+  color: #1677ff;
   font-style: normal;
   font-weight: 600;
-  background: #fdf6ec;
+  background: #e8f2ff;
   padding: 0 2px;
   border-radius: 2px;
 }

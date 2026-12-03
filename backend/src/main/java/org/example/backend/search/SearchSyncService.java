@@ -93,6 +93,8 @@ public class SearchSyncService {
                 docs.add(withId("u_" + row.get("ownerId"), userDoc(row)));
                 u++;
             }
+            // 先删索引再重建：库里已删除的数据不会残留在搜索结果里
+            es.recreateIndex();
             es.bulk(docs);
             out.put("ok", true);
             out.put("training", t);

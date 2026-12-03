@@ -80,6 +80,12 @@ public class EsClient {
         }
     }
 
+    /** 重建专用：先删索引再按映射重建，保证 ES 里不会残留库里已经删掉的数据 */
+    public void recreateIndex() {
+        raw("DELETE", "/" + index, null);
+        ensureIndex();
+    }
+
     /** 写入/覆盖一条文档，id 相同即更新（refresh=true 保证双写后立刻能搜到） */
     public void index(String id, Map<String, Object> doc) {
         raw("PUT", "/" + index + "/_doc/" + id + "?refresh=true", json.writeValueAsString(doc));
