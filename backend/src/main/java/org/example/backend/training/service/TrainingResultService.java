@@ -1,5 +1,14 @@
 package org.example.backend.training.service;
 
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.poi.xslf.usermodel.XMLSlideShow;
+import org.apache.poi.xslf.usermodel.XSLFShape;
+import org.apache.poi.xslf.usermodel.XSLFSlide;
+import org.apache.poi.xslf.usermodel.XSLFTextShape;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFParagraph;
+import org.example.backend.ai.AiScoreClient;
 import org.example.backend.training.dto.ResultReviewDTO;
 import org.example.backend.training.mapper.TrainingResultMapper;
 import org.example.backend.common.BizException;
@@ -37,7 +46,7 @@ import java.util.UUID;
 public class TrainingResultService {
 
     private static final Set<String> ALLOWED_SUFFIX =
-            Set.of("pdf", "doc", "docx", "jpg", "jpeg", "png");
+            Set.of("pdf", "doc", "docx", "pptx", "jpg", "jpeg", "png");
     private static final long MAX_FILE_SIZE = 20L * 1024 * 1024;
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyyMM");
     private static final Logger log = LoggerFactory.getLogger(TrainingResultService.class);
@@ -46,6 +55,7 @@ public class TrainingResultService {
     private final DataScopeResolver dataScopeResolver;
     private final EvaluationCacheService cache;
     private final RedisStreamQueue queue;
+    private final AiScoreClient aiClient;
 
     /** 上传根目录，可用 app.upload.dir 覆盖；默认项目目录下 uploads */
     @Value("${app.upload.dir:uploads}")
@@ -56,11 +66,13 @@ public class TrainingResultService {
     private boolean mqEnabled;
 
     public TrainingResultService(TrainingResultMapper mapper, DataScopeResolver dataScopeResolver,
-                                 EvaluationCacheService cache, RedisStreamQueue queue) {
+                                 EvaluationCacheService cache, RedisStreamQueue queue,
+                                 AiScoreClient aiClient) {
         this.mapper = mapper;
         this.dataScopeResolver = dataScopeResolver;
         this.cache = cache;
         this.queue = queue;
+        this.aiClient = aiClient;
     }
 
     public Map<String, Object> page(LoginUser user, int page, int size) {
@@ -95,7 +107,7 @@ public class TrainingResultService {
         String fileName = originalName(file.getOriginalFilename());
         String suffix = suffixOf(fileName);
         if (!ALLOWED_SUFFIX.contains(suffix)) {
-            throw new BizException(4002, "仅支持 pdf/doc/docx/jpg/jpeg/png 格式");
+            throw new BizException(4002, "仅支持 pdf/doc/docx/pptx/jpg/jpeg/png 格式");
         }
         if (file.getSize() > MAX_FILE_SIZE) {
             throw new BizException(4002, "文件大小不能超过 20MB");
@@ -250,7 +262,8 @@ public class TrainingResultService {
     }
 
     /**
-     * AI 初评（当前是本地模拟打分，接真实模型时只换这一处）。
+     * AI 初评：优先调用真实大模型，任何异常（超时、限流、无正文、返回不是 JSON）都降级为本地模拟打分，
+     * 保证提交链路不因模型故障中断。
      * 缓存键带上文件内容摘要：同一份文件重复提交直接复用上次结果，不重复调用模型。
      */
     @SuppressWarnings("unchecked")
@@ -261,13 +274,63 @@ public class TrainingResultService {
             return cached;
         }
 
-        int score = 70 + Math.floorMod((fileName + username).hashCode(), 16);
-        Map<String, Object> value = new LinkedHashMap<>();
-        value.put("aiScore", score);
-        value.put("aiComment", aiComment(score));
+        Map<String, Object> value = null;
+        if (aiClient.available()) {
+            try {
+                value = aiClient.evaluate(fileName, extractText(storedFile, suffixOf(fileName)));
+            } catch (Exception e) {
+                log.warn("AI 调用失败，降级为本地模拟打分：{}", e.getMessage());
+            }
+        }
+        if (value == null) {
+            int score = 70 + Math.floorMod((fileName + username).hashCode(), 16);
+            value = new LinkedHashMap<>();
+            value.put("aiScore", score);
+            value.put("aiComment", aiComment(score));
+        }
 
         cache.put(key, value, EvaluationCacheService.AI_TTL);
         return value;
+    }
+
+    /** 把成果文档解析成纯文本：docx 取段落、pptx 取文本框、pdf 用 PDFBox；图片/老 doc 不解析（走降级） */
+    private String extractText(Path file, String suffix) {
+        try {
+            if ("docx".equals(suffix)) {
+                try (InputStream in = Files.newInputStream(file);
+                     XWPFDocument doc = new XWPFDocument(in)) {
+                    StringBuilder sb = new StringBuilder();
+                    for (XWPFParagraph p : doc.getParagraphs()) {
+                        sb.append(p.getText()).append('\n');
+                    }
+                    return sb.toString();
+                }
+            }
+            if ("pptx".equals(suffix)) {
+                try (InputStream in = Files.newInputStream(file);
+                     XMLSlideShow ppt = new XMLSlideShow(in)) {
+                    StringBuilder sb = new StringBuilder();
+                    for (XSLFSlide slide : ppt.getSlides()) {
+                        for (XSLFShape shape : slide.getShapes()) {
+                            if (shape instanceof XSLFTextShape textShape) {
+                                sb.append(textShape.getText()).append('\n');
+                            }
+                        }
+                    }
+                    return sb.toString();
+                }
+            }
+            if ("pdf".equals(suffix)) {
+                try (InputStream in = Files.newInputStream(file);
+                     PDDocument doc = PDDocument.load(in)) {
+                    return new PDFTextStripper().getText(doc);
+                }
+            }
+            return "";
+        } catch (Exception e) {
+            log.warn("解析成果正文失败 {}：{}", file, e.getMessage());
+            return "";
+        }
     }
 
     /** 文件内容 SHA-256，用于判断是不是"同一份文件" */
