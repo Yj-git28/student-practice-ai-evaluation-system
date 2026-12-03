@@ -117,7 +117,8 @@ public class GlobalSearchService {
             for (JsonNode opt : resp.at("/suggest/kw/0/options")) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 JsonNode src = opt.at("/_source");
-                item.put("text", opt.get("text").asText());
+                // 展示用完整标题（input 是切片，直接展示会出现"训报告.docx"这种半截词）
+                item.put("text", src.at("/title").asText(opt.get("text").asText()));
                 item.put("type", src.at("/type").asText(""));
                 item.put("bizId", src.at("/bizId").asLong(0));
                 // completion suggester 不吃 query 过滤，权限必须在这里再兜一层

@@ -124,7 +124,7 @@ public class SearchSyncService {
         doc.put("scopeType", row.get("scopeType"));
         doc.put("scopeValue", str(row.get("scopeValue")));
         doc.put("createTime", time(row.get("createTime")));
-        doc.put("suggest", List.of(str(row.get("title"))));
+        doc.put("suggest", suggestInputs(str(row.get("title"))));
         return doc;
     }
 
@@ -138,7 +138,7 @@ public class SearchSyncService {
         doc.put("teacherId", row.get("teacherId"));
         doc.put("trainingId", row.get("trainingId"));
         doc.put("createTime", time(row.get("createTime")));
-        doc.put("suggest", List.of(str(row.get("title"))));
+        doc.put("suggest", suggestInputs(str(row.get("title"))));
         return doc;
     }
 
@@ -148,8 +148,25 @@ public class SearchSyncService {
         doc.put("bizId", row.get("ownerId"));
         doc.put("title", (str(row.get("realName")) + " " + str(row.get("username"))).trim());
         doc.put("content", (str(row.get("roleName")) + " " + str(row.get("email"))).trim());
-        doc.put("suggest", List.of(str(row.get("username"))));
+        doc.put("suggest", suggestInputs((str(row.get("realName")) + " " + str(row.get("username"))).trim()));
         return doc;
+    }
+
+    /**
+     * 联想输入切片：completion suggester 只认"整串从头匹配"，
+     * 用户从中间某个字开始敲（比如搜"课程"）也要能联想出来，
+     * 所以除整串外，把每个字符起始的后缀都作为候选输入。
+     * 课设数据量千级，索引膨胀可以忽略。
+     */
+    private List<String> suggestInputs(String title) {
+        String t = title == null ? "" : title;
+        List<String> out = new ArrayList<>();
+        if (t.isEmpty()) return out;
+        out.add(t);
+        for (int i = 1; i < t.length() && i < 40; i++) {
+            out.add(t.substring(i));
+        }
+        return out;
     }
 
     private String str(Object v) {

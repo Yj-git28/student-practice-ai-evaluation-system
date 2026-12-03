@@ -80,9 +80,9 @@ public class EsClient {
         }
     }
 
-    /** 写入/覆盖一条文档，id 相同即更新 */
+    /** 写入/覆盖一条文档，id 相同即更新（refresh=true 保证双写后立刻能搜到） */
     public void index(String id, Map<String, Object> doc) {
-        raw("PUT", "/" + index + "/_doc/" + id, json.writeValueAsString(doc));
+        raw("PUT", "/" + index + "/_doc/" + id + "?refresh=true", json.writeValueAsString(doc));
     }
 
     public void delete(String id) {
@@ -99,7 +99,7 @@ public class EsClient {
               .append("\",\"_id\":\"").append(id).append("\"}}\n");
             sb.append(json.writeValueAsString(item)).append('\n');
         }
-        raw("POST", "/_bulk", sb.toString());
+        raw("POST", "/_bulk?refresh=true", sb.toString());
     }
 
     /** 检索：body 就是标准 ES DSL，返回原始响应，解析交给业务层 */
