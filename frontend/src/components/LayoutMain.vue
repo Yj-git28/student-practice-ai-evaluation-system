@@ -25,11 +25,15 @@
       </el-menu>
     </el-aside>
     <el-container>
-      <el-header style="background:#fff;border-bottom:1px solid #eee;display:flex;justify-content:flex-end;align-items:center;padding-right:20px">
-        <span style="margin-right:14px">欢迎：{{ userStore.realName }} 【{{ userStore.roleName }}】（{{ userStore.email || '未绑定邮箱' }}）</span>
-        <el-tooltip content="设置" placement="bottom">
-          <el-icon class="setting-icon" :size="20" @click="settingsVisible = true"><Setting/></el-icon>
-        </el-tooltip>
+      <el-header style="background:#fff;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;padding:0 20px">
+        <!-- 全局搜索放在头部，所有角色都能用，不受动态菜单/权限路由影响 -->
+        <GlobalSearch/>
+        <div style="display:flex;align-items:center">
+          <span style="margin-right:14px">欢迎：{{ userStore.realName }} 【{{ userStore.roleName }}】（{{ userStore.email || '未绑定邮箱' }}）</span>
+          <el-tooltip content="设置" placement="bottom">
+            <el-icon class="setting-icon" :size="20" @click="settingsVisible = true"><Setting/></el-icon>
+          </el-tooltip>
+        </div>
       </el-header>
       <el-main style="background:#f2f3f5;overflow:auto">
         <router-view></router-view>
@@ -43,6 +47,7 @@
 import { ref } from 'vue'
 import { Setting } from '@element-plus/icons-vue'
 import SettingsDrawer from '@/components/SettingsDrawer.vue'
+import GlobalSearch from '@/components/GlobalSearch.vue'
 import { useUserStore } from '@/stores/useUserStore'
 import { usePermissionStore } from '@/stores/usePermissionStore'
 import { useRouter } from 'vue-router'

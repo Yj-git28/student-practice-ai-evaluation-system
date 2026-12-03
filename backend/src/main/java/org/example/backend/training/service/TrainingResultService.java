@@ -9,6 +9,7 @@ import org.apache.poi.xslf.usermodel.XSLFTextShape;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.example.backend.ai.AiScoreClient;
+import org.example.backend.search.SearchSyncService;
 import org.example.backend.training.dto.ResultReviewDTO;
 import org.example.backend.training.mapper.TrainingResultMapper;
 import org.example.backend.common.BizException;
@@ -56,6 +57,7 @@ public class TrainingResultService {
     private final EvaluationCacheService cache;
     private final RedisStreamQueue queue;
     private final AiScoreClient aiClient;
+    private final SearchSyncService searchSync;
 
     /** 上传根目录，可用 app.upload.dir 覆盖；默认项目目录下 uploads */
     @Value("${app.upload.dir:uploads}")
@@ -67,12 +69,13 @@ public class TrainingResultService {
 
     public TrainingResultService(TrainingResultMapper mapper, DataScopeResolver dataScopeResolver,
                                  EvaluationCacheService cache, RedisStreamQueue queue,
-                                 AiScoreClient aiClient) {
+                                 AiScoreClient aiClient, SearchSyncService searchSync) {
         this.mapper = mapper;
         this.dataScopeResolver = dataScopeResolver;
         this.cache = cache;
         this.queue = queue;
         this.aiClient = aiClient;
+        this.searchSync = searchSync;
     }
 
     public Map<String, Object> page(LoginUser user, int page, int size) {
@@ -131,6 +134,7 @@ public class TrainingResultService {
 
         mapper.insert(trainingId, user.getUserId(), fileName, filePath, suffix);
         Long resultId = mapper.lastInsertId();
+        searchSync.syncResult(resultId);   // 双写：提交后立刻进 ES，AI 评语回写后再刷一次
 
         // 提交数变了，看板缓存立刻作废；异步模式下分数稍后由消费者回写
         cache.evictStats();
@@ -201,6 +205,7 @@ public class TrainingResultService {
         Map<String, Object> ai = aiResult(trainingId, userId, username, fileName, storedFile);
         int score = ((Number) ai.get("aiScore")).intValue();
         mapper.updateAi(resultId, score, String.valueOf(ai.get("aiComment")));
+        searchSync.syncResult(resultId);        // 双写：评语变了，搜索里的内容同步更新
         cache.evictStats();          // 平均分口径变了，看板作废
     }
 
@@ -254,6 +259,7 @@ public class TrainingResultService {
             throw new BizException(4031, "提交记录不存在或无权操作");
         }
         mapper.updateReview(resultId, finalScore, dto.getTeacherComment(), user.getUserId());
+        searchSync.syncResult(resultId);        // 双写：教师评语也要能搜到
         cache.evictStats();          // 平均分口径含 final_score，复核后看板作废
     }
 

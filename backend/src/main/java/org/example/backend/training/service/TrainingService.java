@@ -4,6 +4,7 @@ import org.example.backend.training.dto.TrainingSaveDTO;
 import org.example.backend.training.mapper.TrainingMapper;
 import org.example.backend.common.BizException;
 import org.example.backend.evaluation.service.EvaluationCacheService;
+import org.example.backend.search.SearchSyncService;
 import org.example.backend.security.LoginUser;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -24,11 +25,14 @@ public class TrainingService {
     private final TrainingMapper mapper;
     private final JdbcClient jdbc;
     private final EvaluationCacheService cache;
+    private final SearchSyncService searchSync;
 
-    public TrainingService(TrainingMapper mapper, JdbcClient jdbc, EvaluationCacheService cache) {
+    public TrainingService(TrainingMapper mapper, JdbcClient jdbc, EvaluationCacheService cache,
+                           SearchSyncService searchSync) {
         this.mapper = mapper;
         this.jdbc = jdbc;
         this.cache = cache;
+        this.searchSync = searchSync;
     }
 
     /** 教师口径统计；teacherId 为 null 时统计全量（ADMIN） */
@@ -90,7 +94,9 @@ public class TrainingService {
             dto.setScopeType(1);
         }
         mapper.insert(dto, teacherId);
-        return mapper.lastInsertId();
+        Long id = mapper.lastInsertId();
+        searchSync.syncTraining(id);      // 双写：MySQL 落库后立刻进 ES，搜索才查得到
+        return id;
     }
 
     public void update(Long trainingId, TrainingSaveDTO dto, LoginUser user) {
@@ -107,6 +113,7 @@ public class TrainingService {
         }
         normalize(dto);
         mapper.update(trainingId, dto);
+        searchSync.syncTraining(trainingId);   // 双写：改名/改描述后搜索结果是新的
     }
 
     /** 删除实训并级联删除成果；ADMIN 可删全部，教师只能删自己的 */
@@ -121,6 +128,7 @@ public class TrainingService {
         }
         mapper.deleteResults(trainingId);
         mapper.delete(trainingId);
+        searchSync.deleteDoc("training", trainingId);   // 双写：删掉的实训不能还搜得到
         cache.evictStats();          // 删实训连带删提交记录，看板缓存作废
     }
 
