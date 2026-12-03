@@ -73,7 +73,7 @@ public class EsClient {
                 log.info("ES 索引已存在：{}", index);
                 return;
             }
-            raw("PUT", "/" + index, MAPPING);
+            raw("PUT", "/" + index, MAPPING, 10);
             log.info("ES 索引创建成功：{}（smartcn 中文分词 + completion 联想）", index);
         } catch (Exception e) {
             log.warn("ES 索引初始化失败，全局检索将降级：{}", e.getMessage());
@@ -82,20 +82,24 @@ public class EsClient {
 
     /** 重建专用：先删索引再按映射重建，保证 ES 里不会残留库里已经删掉的数据 */
     public void recreateIndex() {
-        raw("DELETE", "/" + index, null);
+        raw("DELETE", "/" + index, null, 10);
         ensureIndex();
     }
 
     /** 写入/覆盖一条文档，id 相同即更新（refresh=true 保证双写后立刻能搜到） */
     public void index(String id, Map<String, Object> doc) {
-        raw("PUT", "/" + index + "/_doc/" + id + "?refresh=true", json.writeValueAsString(doc));
+        raw("PUT", "/" + index + "/_doc/" + id + "?refresh=true", json.writeValueAsString(doc), 10);
     }
 
     public void delete(String id) {
         raw("DELETE", "/" + index + "/_doc/" + id, null);
     }
 
-    /** 批量重建用：一次请求推多条，避免几千次 HTTP 往返 */
+    /**
+     * 批量重建用：一次请求推多条，避免几千次 HTTP 往返。
+     * 批量写容易超过 5 秒，单独放宽到 30 秒；写完再显式 refresh 一次，
+     * 保证重建完立刻能搜到，而不是让 bulk 带着 refresh 一起超时。
+     */
     public void bulk(List<Map<String, Object>> docsWithId) {
         if (docsWithId.isEmpty()) return;
         StringBuilder sb = new StringBuilder();
@@ -105,7 +109,8 @@ public class EsClient {
               .append("\",\"_id\":\"").append(id).append("\"}}\n");
             sb.append(json.writeValueAsString(item)).append('\n');
         }
-        raw("POST", "/_bulk?refresh=true", sb.toString());
+        raw("POST", "/_bulk", sb.toString(), 30);
+        raw("POST", "/" + index + "/_refresh", null, 10);
     }
 
     /** 检索：body 就是标准 ES DSL，返回原始响应，解析交给业务层 */
@@ -126,12 +131,16 @@ public class EsClient {
     }
 
     private HttpResponse<String> raw(String method, String path, String body) {
+        return raw(method, path, body, 5);
+    }
+
+    private HttpResponse<String> raw(String method, String path, String body, int timeoutSeconds) {
         try {
             // _bulk 接口要求 NDJSON，其余接口用 JSON
             String contentType = path.contains("_bulk") ? "application/x-ndjson" : "application/json";
             HttpRequest.Builder b = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + path))
-                    .timeout(Duration.ofSeconds(5))
+                    .timeout(Duration.ofSeconds(timeoutSeconds))
                     .header("Content-Type", contentType);
             HttpRequest.BodyPublisher pub = body == null
                     ? HttpRequest.BodyPublishers.noBody()
