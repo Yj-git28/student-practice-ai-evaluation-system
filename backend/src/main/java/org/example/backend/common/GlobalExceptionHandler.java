@@ -1,5 +1,6 @@
 package org.example.backend.common;
 
+import org.example.backend.search.SearchRateLimitException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -19,6 +20,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BizException.class)
     public R<Void> handleBiz(BizException e) {
         return R.fail(e.getCode(), e.getMessage());
+    }
+
+    /** 接口限流：明确的 429，前端能区分"被限流"和"服务器故障" */
+    @ExceptionHandler(SearchRateLimitException.class)
+    public ResponseEntity<R<Void>> handleRateLimit(SearchRateLimitException e) {
+        return json(HttpStatus.TOO_MANY_REQUESTS, e.getMessage());
     }
 
     // 关键：@PreAuthorize 抛的 AccessDeniedException 必须原样往上传，

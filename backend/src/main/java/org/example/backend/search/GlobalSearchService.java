@@ -26,10 +26,12 @@ public class GlobalSearchService {
 
     private final EsClient es;
     private final SearchIndexMapper mapper;
+    private final SearchRetryQueue retryQueue;
 
-    public GlobalSearchService(EsClient es, SearchIndexMapper mapper) {
+    public GlobalSearchService(EsClient es, SearchIndexMapper mapper, SearchRetryQueue retryQueue) {
         this.es = es;
         this.mapper = mapper;
+        this.retryQueue = retryQueue;
     }
 
     public Map<String, Object> search(String keyword, String type, LoginUser user, int page, int size) {
@@ -52,16 +54,16 @@ public class GlobalSearchService {
             return out;
         }
 
+
+
+        
+
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("from", (page - 1) * size);
         body.put("size", size);
 
         Map<String, Object> bool = new LinkedHashMap<>();
-        bool.put("must", List.of(Map.of("multi_match", Map.of(
-                "query", kw,
-                "fields", List.of("title^3", "content", "title.kw"),
-                "type", "best_fields"
-        ))));
+        bool.put("must", textClause(kw));
         bool.put("filter", filters(user, type));
         body.put("query", Map.of("bool", bool));
 
@@ -135,7 +137,9 @@ public class GlobalSearchService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("enabled", es.enabled());
         out.put("reachable", es.ping());
-        out.put("index", es.indexName());
+        out.put("alias", es.indexName());
+        out.put("physicalIndex", es.currentPhysical());
+        out.put("logIndex", es.logIndexName());
         if (es.ping()) {
             try {
                 JsonNode c = es.rawSearch("/" + es.indexName() + "/_count", "{}");
@@ -143,8 +147,44 @@ public class GlobalSearchService {
             } catch (Exception ignored) {
                 out.put("docCount", -1);
             }
+            out.put("logCount", es.logCount());
         }
+        // 补偿队列的三个指标：PENDING 多说明 ES 出过问题、死信多说明要人工介入
+        out.put("retryPending", retryQueue.pendingCount());
+        out.put("retryDead", retryQueue.deadCount());
         return out;
+    }
+
+    /** 文本匹配条件：中文走 multi_match；纯字母输入再叠一条拼音/首字母前缀匹配 */
+    private List<Object> textClause(String kw) {
+        List<Object> should = new ArrayList<>();
+        should.add(Map.of("multi_match", Map.of(
+                "query", kw,
+                "fields", List.of("title^3", "content", "title.kw"),
+                "type", "best_fields"
+        )));
+        String letters = asciiOnly(kw);
+        if (!letters.isEmpty()) {
+            // py/pyi 里存的是后缀切片，"shujuku"用 match_phrase_prefix 就能命中"shujukuyuanli…"
+            should.add(Map.of("match_phrase_prefix", Map.of("py", Map.of("query", letters, "boost", 2.0))));
+            should.add(Map.of("match_phrase_prefix", Map.of("pyi", Map.of("query", letters, "boost", 1.5))));
+        }
+        if (should.size() == 1) return should;
+        return List.of(Map.of("bool", Map.of("should", should, "minimum_should_match", 1)));
+    }
+
+    /** 只保留字母数字并转小写；含中文时返回空串（中文没必要再走拼音检索） */
+    private String asciiOnly(String kw) {
+        String lower = kw.toLowerCase();
+        StringBuilder sb = new StringBuilder();
+        for (char c : lower.toCharArray()) {
+            if (c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+                sb.append(c);
+            } else if (c > 0x7F) {
+                return "";      // 有中文就交给 multi_match，别让拼音条件掺进来
+            }
+        }
+        return sb.toString();
     }
 
     private String roleOf(LoginUser user) {
@@ -203,13 +243,21 @@ public class GlobalSearchService {
             item.put("createTime", src.at("/createTime").asText(""));
 
             List<String> titleHl = new ArrayList<>();
-            for (JsonNode f : hit.at("/highlight/title")) titleHl.add(f.asText());
+            for (JsonNode f : hit.at("/highlight/title")) titleHl.add(mergeAdjacentEm(f.asText()));
             List<String> contentHl = new ArrayList<>();
-            for (JsonNode f : hit.at("/highlight/content")) contentHl.add(f.asText());
+            for (JsonNode f : hit.at("/highlight/content")) contentHl.add(mergeAdjacentEm(f.asText()));
             item.put("highlightTitle", titleHl.isEmpty() ? null : titleHl.get(0));
             item.put("highlightContent", contentHl);
             items.add(item);
         }
         return items;
+    }
+
+    /**
+     * smartcn 把"实训"切成单字，ES 会回 <em>实</em><em>训</em> 两个相邻标签。
+     * 合并成一个，接口返回更干净（前端本来也会重新按关键词高亮，这里只是让原始响应好看）。
+     */
+    private String mergeAdjacentEm(String s) {
+        return s == null ? null : s.replace("</em><em class=\"es-hl\">", "");
     }
 }

@@ -47,3 +47,7 @@ docs/_rbac_build/
 *.pfx
 *.key
 **/key.pem
+
+# 本机启动脚本含数据库密码/JWT，禁止入库
+start-backend.bat
+start-frontend.bat

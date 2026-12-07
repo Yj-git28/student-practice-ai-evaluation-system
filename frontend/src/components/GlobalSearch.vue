@@ -20,22 +20,43 @@
       </template>
     </el-input>
 
-    <!-- 联想下拉：数据来自 ES completion suggester（FST），不是数据库 like -->
+    <!-- 联想下拉：数据来自 ES completion suggester（FST），不是数据库 like；空输入时展示热词榜 -->
     <transition name="gs-fade">
-      <div v-if="panelVisible && (suggests.length || suggestLoading)" class="gs-panel">
-        <div v-if="suggestLoading && !suggests.length" class="gs-tip">联想中…</div>
-        <div
-          v-for="(s, i) in suggests"
-          :key="i"
-          class="gs-item"
-          :class="{ active: i === activeIndex }"
-          @mouseenter="activeIndex = i"
-          @mousedown.prevent="pickSuggest(s)"
-        >
-          <el-tag size="small" :type="tagType(s.type)" effect="plain">{{ typeName(s.type) }}</el-tag>
-          <span class="gs-item-text" v-html="highlightText(s.text, keyword)"></span>
-          <span class="gs-item-go">↵</span>
-        </div>
+      <div
+        v-if="panelVisible && (keyword.trim() ? (suggests.length || suggestLoading) : hotList.length)"
+        class="gs-panel"
+      >
+        <!-- 热词榜：来自 ES search_log 索引的 terms 聚合，近 7 天被搜最多的词 -->
+        <template v-if="!keyword.trim() && hotList.length">
+          <div class="gs-hot-title">热门搜索</div>
+          <div class="gs-hot">
+            <span
+              v-for="(h, i) in hotList"
+              :key="'hot' + i"
+              class="gs-hot-item"
+              :class="{ top: i === 0 }"
+              @mousedown.prevent="pickHot(h.kw)"
+            >{{ h.kw }}<em>{{ h.count }}</em></span>
+          </div>
+        </template>
+
+        <template v-else>
+          <div v-if="suggestLoading && !suggests.length" class="gs-tip">联想中…</div>
+          <div
+            v-for="(s, i) in suggests"
+            :key="i"
+            class="gs-item"
+            :class="{ active: i === activeIndex }"
+            @mouseenter="activeIndex = i"
+            @mousedown.prevent="pickSuggest(s)"
+          >
+            <el-tag size="small" :type="tagType(s.type)" effect="plain">{{ typeName(s.type) }}</el-tag>
+            <span class="gs-item-text" v-html="highlightText(s.text, keyword)"></span>
+            <span class="gs-item-go">↵</span>
+          </div>
+        </template>
+
+        <div class="gs-hint">支持拼音与首字母：shujuku / sjk 也能搜到中文标题</div>
       </div>
     </transition>
 
@@ -128,6 +149,7 @@ const keyword = ref('')
 const lastKw = ref('')
 const suggests = ref([])
 const suggestLoading = ref(false)
+const hotList = ref([])
 const panelVisible = ref(false)
 const activeIndex = ref(-1)
 const inputRef = ref(null)
@@ -183,10 +205,27 @@ const onInput = () => {
   if (!kw) {
     suggests.value = []
     suggestLoading.value = false
+    fetchHot()          // 清空输入时回退到热词榜
     return
   }
   clearTimeout(timer)
   timer = setTimeout(() => fetchSuggest(kw), 300)
+}
+
+/* ---------- 热词榜：来自 /api/search/log/hot（ES terms 聚合） ---------- */
+const fetchHot = async () => {
+  try {
+    const res = await request.get('/search/log/hot', { params: { size: 8 } })
+    hotList.value = res.data || []
+  } catch (e) {
+    hotList.value = []
+  }
+}
+
+const pickHot = kw => {
+  keyword.value = kw
+  closePanel()
+  runSearch(kw)
 }
 
 const fetchSuggest = async kw => {
@@ -204,7 +243,13 @@ const fetchSuggest = async kw => {
 }
 
 const openPanel = () => {
-  if (keyword.value.trim()) panelVisible.value = true
+  if (keyword.value.trim()) {
+    panelVisible.value = true
+  } else {
+    // 空输入时不显示空白面板：先拉热词，有数据才展开
+    panelVisible.value = true
+    if (!hotList.value.length) fetchHot()
+  }
 }
 
 const closePanel = () => {
@@ -311,6 +356,56 @@ onBeforeUnmount(() => document.removeEventListener('click', onClickOutside))
   padding: 10px 14px;
   color: #909399;
   font-size: 13px;
+}
+
+.gs-hot-title {
+  padding: 8px 14px 4px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.gs-hot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 14px 10px;
+}
+
+.gs-hot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: #f4f6f9;
+  color: #4a5160;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all .15s;
+}
+
+.gs-hot-item:hover {
+  background: #e8f2ff;
+  color: #1677ff;
+}
+
+.gs-hot-item.top {
+  background: #fff3e8;
+  color: #d46b08;
+}
+
+.gs-hot-item em {
+  font-style: normal;
+  font-size: 11px;
+  opacity: .6;
+}
+
+.gs-hint {
+  padding: 6px 14px 8px;
+  font-size: 11px;
+  color: #b4b9c2;
+  border-top: 1px solid #f4f5f7;
+  margin-top: 4px;
 }
 
 .gs-item {
