@@ -356,6 +356,9 @@ onBeforeUnmount(() => document.removeEventListener('click', onClickOutside))
 .gs-wrap {
   position: relative;
   width: 360px;
+  /* 不参与 flex 收缩：窗口变窄时否则搜索框会被压成几十像素，联想面板跟着变窄，看起来像"没有联想" */
+  flex: 0 0 360px;
+  max-width: 92vw;
 }
 
 .gs-input :deep(.el-input__wrapper) {
