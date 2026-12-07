@@ -32,7 +32,8 @@ service.interceptors.response.use(
       // 服务端错误：展示后端返回的具体 msg，而不是笼统当成登录过期
       ElMessage.error(err.response?.data?.msg || '服务器开小差了，请稍后重试')
     } else {
-      ElMessage.error(err.response?.data?.msg || '接口请求失败，请稍后重试')
+      // config.silent = true 的请求（如输入联想）不弹全局错误提示，由调用方自行降级展示
+      if (!err.config?.silent) ElMessage.error(err.response?.data?.msg || '接口请求失败，请稍后重试')
     }
     return Promise.reject(err)
   }

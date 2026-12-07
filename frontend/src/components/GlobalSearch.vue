@@ -7,13 +7,11 @@
       class="gs-input"
       placeholder="搜索"
       clearable
-      @input="onInput"
       @keydown.enter.prevent="onEnter"
       @keydown.down.prevent="moveActive(1)"
       @keydown.up.prevent="moveActive(-1)"
       @keydown.esc="closePanel"
       @focus="openPanel"
-      @clear="closePanel"
     >
       <template #prefix>
         <el-icon><Search/></el-icon>
@@ -23,7 +21,7 @@
     <!-- 联想下拉：数据来自 ES completion suggester（FST），不是数据库 like；空输入时展示热词榜 -->
     <transition name="gs-fade">
       <div
-        v-if="panelVisible && (keyword.trim() ? (suggests.length || suggestLoading) : hotList.length)"
+        v-if="panelVisible && (keyword.trim() ? (suggests.length || suggestLoading || suggestTip) : hotList.length)"
         class="gs-panel"
       >
         <!-- 热词榜：来自 ES search_log 索引的 terms 聚合，近 7 天被搜最多的词 -->
@@ -41,6 +39,7 @@
         </template>
 
         <template v-else>
+          <div v-if="suggestTip" class="gs-tip">{{ suggestTip }}</div>
           <div v-if="suggestLoading && !suggests.length" class="gs-tip">联想中…</div>
           <div
             v-for="(s, i) in suggests"
@@ -141,7 +140,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import request from '@/utils/request'
 
@@ -149,6 +148,7 @@ const keyword = ref('')
 const lastKw = ref('')
 const suggests = ref([])
 const suggestLoading = ref(false)
+const suggestTip = ref('')
 const hotList = ref([])
 const panelVisible = ref(false)
 const activeIndex = ref(-1)
@@ -197,20 +197,34 @@ const highlightText = (s, kw) => {
 /* ---------- 输入联想（防抖 300ms + 丢弃过期响应） ---------- */
 let timer = null
 let seq = 0
+let suppress = false   // 程序化回填关键词（点联想、点热词）时，不要再反过来多请求一次
 
-const onInput = () => {
-  panelVisible.value = true
-  activeIndex.value = -1
+const scheduleSuggest = () => {
   const kw = keyword.value.trim()
+  clearTimeout(timer)
   if (!kw) {
     suggests.value = []
     suggestLoading.value = false
-    fetchHot()          // 清空输入时回退到热词榜
+    if (!hotList.value.length) fetchHot()   // 清空输入时回退到热词榜
     return
   }
-  clearTimeout(timer)
   timer = setTimeout(() => fetchSuggest(kw), 300)
 }
+
+/**
+ * 不用 @input 事件驱动联想，改成监听 keyword 的值变化。
+ * 原因：中文输入法（拼音/五笔）合成期间，原生 input 事件里是"还没上屏的拼音串"，
+ * 而且上屏那一下 input / compositionend 的先后顺序各浏览器还不一样，
+ * 监听事件很容易拿到旧值或空值去请求，表现就是"打中文没有联想"。
+ * 监听 v-model 的值，只有真正上屏的文本才会触发，天然绕开这个坑；
+ * 拼音串上屏前不请求，也顺便少打了一半无效请求。
+ */
+watch(keyword, () => {
+  if (suppress) { suppress = false; return }
+  panelVisible.value = true
+  activeIndex.value = -1
+  scheduleSuggest()
+})
 
 /* ---------- 热词榜：来自 /api/search/log/hot（ES terms 聚合） ---------- */
 const fetchHot = async () => {
@@ -223,6 +237,7 @@ const fetchHot = async () => {
 }
 
 const pickHot = kw => {
+  suppress = true
   keyword.value = kw
   closePanel()
   runSearch(kw)
@@ -231,24 +246,33 @@ const pickHot = kw => {
 const fetchSuggest = async kw => {
   const mySeq = ++seq
   suggestLoading.value = true
+  suggestTip.value = ''
   try {
-    const res = await request.get('/search/suggest', { params: { kw } })
+    // silent：联想失败时不要弹全局错误框，只在下拉里给一句提示，避免每敲一个字弹一次
+    const res = await request.get('/search/suggest', { params: { kw }, silent: true })
     if (mySeq !== seq) return
     suggests.value = res.data || []
   } catch (e) {
-    if (mySeq === seq) suggests.value = []
+    if (mySeq !== seq) return
+    suggests.value = []
+    const st = e?.response?.status
+    const code = e?.response?.data?.code
+    suggestTip.value = (st === 429 || code === 429)
+      ? '联想请求太频繁被限流，停一秒再打'
+      : '联想暂时不可用（可回车直接搜索）'
   } finally {
     if (mySeq === seq) suggestLoading.value = false
   }
 }
 
 const openPanel = () => {
+  panelVisible.value = true
   if (keyword.value.trim()) {
-    panelVisible.value = true
-  } else {
+    // 已有输入时重新聚焦，补一次联想（面板里可能还是上次的旧结果）
+    if (!suggests.value.length) scheduleSuggest()
+  } else if (!hotList.value.length) {
     // 空输入时不显示空白面板：先拉热词，有数据才展开
-    panelVisible.value = true
-    if (!hotList.value.length) fetchHot()
+    fetchHot()
   }
 }
 
@@ -264,6 +288,7 @@ const moveActive = step => {
 }
 
 const pickSuggest = s => {
+  suppress = true
   keyword.value = s.text
   closePanel()
   runSearch(s.text)
