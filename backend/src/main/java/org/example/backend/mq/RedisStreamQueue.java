@@ -3,6 +3,7 @@ package org.example.backend.mq;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
@@ -33,9 +34,12 @@ import java.util.Map;
  *   cg:ai                —— 消费组，多实例自动分片；未 ACK 的消息留在 PENDING，可被认领重投
  *
  * 与 List（LPUSH/BRPOP）的区别：有 ACK 与 PENDING，进程崩溃时正在处理的消息不会丢。
+ *
+ * 仅在 app.mq.broker=redis（默认）时注册；切成 kafka 后由 KafkaAiScorePublisher 接管。
  */
 @Service
-public class RedisStreamQueue {
+@ConditionalOnProperty(prefix = "app.mq", name = "broker", havingValue = "redis", matchIfMissing = true)
+public class RedisStreamQueue implements AiScorePublisher {
 
     private static final Logger log = LoggerFactory.getLogger(RedisStreamQueue.class);
     private static final String DEAD_SUFFIX = ":dead";
@@ -65,6 +69,7 @@ public class RedisStreamQueue {
     }
 
     /** 投递一条消息，返回 stream 内的消息 ID（如 1795254800000-0） */
+    @Override
     public String publish(Map<String, String> payload) {
         RecordId id = redis.opsForStream()
                 .add(StreamRecords.newRecord().in(streamKey).ofMap(payload));

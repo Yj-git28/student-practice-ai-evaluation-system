@@ -13,7 +13,10 @@ const componentMap = {
   '/system/user':     () => import('@/views/layout/admin/UserManage.vue'),
   '/system/config':   () => import('@/views/layout/admin/SysConfig.vue'),
   '/system/permission': () => import('@/views/layout/admin/PermissionManage.vue'),
-  '/chat':            () => import('@/views/layout/ChatRoom.vue')
+  '/chat':            () => import('@/views/layout/ChatRoom.vue'),
+  '/notice':          () => import('@/views/layout/NoticeList.vue'),
+  '/system/schedule': () => import('@/views/layout/admin/ScheduleManage.vue'),
+  '/global-search':   () => import('@/components/GlobalSearch.vue')
 }
 
 const Layout = () => import('@/components/LayoutMain.vue')

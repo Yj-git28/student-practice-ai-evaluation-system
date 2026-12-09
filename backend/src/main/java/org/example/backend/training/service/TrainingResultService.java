@@ -14,7 +14,9 @@ import org.example.backend.training.mapper.TrainingResultMapper;
 import org.example.backend.common.BizException;
 import org.example.backend.config.DataScopeResolver;
 import org.example.backend.evaluation.service.EvaluationCacheService;
-import org.example.backend.mq.RedisStreamQueue;
+import org.example.backend.mq.AiScoreMessage;
+import org.example.backend.mq.AiScorePublisher;
+import org.example.backend.mq.ScoredEventPublisher;
 import org.example.backend.security.LoginUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,8 +56,9 @@ public class TrainingResultService {
     private final TrainingResultMapper mapper;
     private final DataScopeResolver dataScopeResolver;
     private final EvaluationCacheService cache;
-    private final RedisStreamQueue queue;
     private final AiScoreClient aiClient;
+    private final AiScorePublisher publisher;
+    private final ScoredEventPublisher scoredEventPublisher;
 
     /** 上传根目录，可用 app.upload.dir 覆盖；默认项目目录下 uploads */
     @Value("${app.upload.dir:uploads}")
@@ -66,13 +69,14 @@ public class TrainingResultService {
     private boolean mqEnabled;
 
     public TrainingResultService(TrainingResultMapper mapper, DataScopeResolver dataScopeResolver,
-                                 EvaluationCacheService cache, RedisStreamQueue queue,
-                                 AiScoreClient aiClient) {
+                                 EvaluationCacheService cache, AiScoreClient aiClient,
+                                 AiScorePublisher publisher, ScoredEventPublisher scoredEventPublisher) {
         this.mapper = mapper;
         this.dataScopeResolver = dataScopeResolver;
         this.cache = cache;
-        this.queue = queue;
         this.aiClient = aiClient;
+        this.publisher = publisher;
+        this.scoredEventPublisher = scoredEventPublisher;
     }
 
     public Map<String, Object> page(LoginUser user, int page, int size) {
@@ -139,13 +143,8 @@ public class TrainingResultService {
         result.put("resultId", resultId);
 
         if (mqEnabled) {
-            Map<String, String> payload = new LinkedHashMap<>();
-            payload.put("resultId", String.valueOf(resultId));
-            payload.put("trainingId", String.valueOf(trainingId));
-            payload.put("userId", String.valueOf(user.getUserId()));
-            payload.put("username", user.getUsername());
-            payload.put("fileName", fileName);
-            payload.put("filePath", filePath);
+            Map<String, String> payload = AiScoreMessage.toPayload(
+                    resultId, trainingId, user.getUserId(), user.getUsername(), fileName, filePath);
             // 事务提交后才投递：避免消费者读到还没 commit 的记录
             publishAfterCommit(payload, trainingId, user, fileName, target);
             result.put("aiStatus", "QUEUED");
@@ -170,7 +169,7 @@ public class TrainingResultService {
                                     String fileName, Path storedFile) {
         Runnable action = () -> {
             try {
-                String recordId = queue.publish(payload);
+                String recordId = publisher.publish(payload);
                 log.info("AI 初评消息已投递 resultId={} recordId={}", payload.get("resultId"), recordId);
             } catch (Exception e) {
                 log.warn("投递 AI 初评消息失败，降级为同步算分 resultId={} : {}",
@@ -202,6 +201,17 @@ public class TrainingResultService {
         int score = ((Number) ai.get("aiScore")).intValue();
         mapper.updateAi(resultId, score, String.valueOf(ai.get("aiComment")));
         cache.evictStats();          // 平均分口径变了，看板作废
+
+        // 评分完成后发布结果事件，供 Flink 做实时统计；事件流失败不影响已保存的评分
+        Map<String, Object> scored = new LinkedHashMap<>();
+        scored.put("resultId", resultId);
+        scored.put("trainingId", trainingId);
+        scored.put("userId", userId);
+        scored.put("username", username);
+        scored.put("aiScore", score);
+        scored.put("aiComment", String.valueOf(ai.get("aiComment")));
+        scored.put("scoreTime", System.currentTimeMillis());
+        scoredEventPublisher.publishScored(scored);
     }
 
     /** 查询某条提交的 AI 初评状态：学生只能看自己的，教师看自己所带实训，管理员看全部 */

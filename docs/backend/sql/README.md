@@ -17,6 +17,7 @@
 | 10 | `V11__rbac_integrity.sql` | RBAC 外键/索引/字典注释加固 + 角色-权限-用户排查视图 |
 | 11 | `V12__rbac_button_perms.sql` | 菜单内部按钮权限元数据 + 角色按钮授权 |
 | 12 | `V13__rbac_many_to_many.sql` | 用户-角色升级多对多（`sys_user_role`）+ 角色内置标记/状态/描述 + 关联表审计列 + 权限视图重建 |
+| 13 | `V14__flink_stat.sql` | Flink 实时统计结果表 `training_stat`（按实训 × 窗口聚合） |
 
 > 说明：两个 `V8__` 脚本分别作用于 `class` 与 `train_result`，互不依赖，先后执行均可；
 > 编号重复仅为历史遗留，未改动文件名以免影响已有文档与备份引用。
