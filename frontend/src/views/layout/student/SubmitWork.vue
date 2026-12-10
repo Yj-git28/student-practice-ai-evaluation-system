@@ -112,6 +112,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/utils/request'
+import { trackEvent } from '@/utils/behavior'
 import { ElMessage } from 'element-plus'
 
 const ALLOW_SUFFIX = ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png']
@@ -233,6 +234,15 @@ async function submitWork() {
     const res = await request.post('/result/submit', formData, { timeout: 180000 })
     if (res.code === 200) {
       aiResult.value = res.data || {}
+      trackEvent('submit_work_success', {
+        trainingId: trainingId.value,
+        resultId: aiResult.value.resultId,
+        fileName: selectedFile.value?.name
+      }, {
+        eventType: 'SUBMIT',
+        targetId: String(aiResult.value.resultId || trainingId.value),
+        targetType: 'RESULT'
+      })
       selectedFile.value = null
       uploadRef.value?.clearFiles()
       loadMyList()

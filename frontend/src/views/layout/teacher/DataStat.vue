@@ -8,7 +8,20 @@
         </el-button>
       </div>
     </template>
-    <el-row :gutter="20">
+
+    <el-row :gutter="16" class="stat-row">
+      <el-col :span="8">
+        <el-statistic title="今日访问人数" :value="behavior.todayVisitorCount" />
+      </el-col>
+      <el-col :span="8">
+        <el-statistic title="今日提交次数" :value="behavior.todaySubmitCount" />
+      </el-col>
+      <el-col :span="8">
+        <el-statistic title="提交学生数" :value="studentSubmits.length" />
+      </el-col>
+    </el-row>
+
+    <el-row :gutter="20" class="chart-row">
       <el-col :span="12">
         <div ref="chartRef" style="height:320px"></div>
       </el-col>
@@ -21,16 +34,34 @@
         </el-descriptions>
       </el-col>
     </el-row>
+
+    <el-divider content-position="left">学生提交次数</el-divider>
+    <el-table :data="studentSubmits" border v-loading="submitLoading" empty-text="暂无提交记录">
+      <el-table-column prop="username" label="账号" min-width="120" />
+      <el-table-column prop="realName" label="姓名" min-width="120">
+        <template #default="{ row }">{{ row.realName || '-' }}</template>
+      </el-table-column>
+      <el-table-column prop="className" label="班级" min-width="160">
+        <template #default="{ row }">{{ row.className || '-' }}</template>
+      </el-table-column>
+      <el-table-column prop="submitCount" label="提交次数" width="100" />
+      <el-table-column label="最近提交时间" width="180">
+        <template #default="{ row }">{{ formatTime(row.lastSubmitTime) }}</template>
+      </el-table-column>
+    </el-table>
   </el-card>
 </template>
+
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import * as echarts from 'echarts'
 import request from '@/utils/request'
+import { getTeacherOverview, getTeacherStudentSubmits } from '@/utils/statsApi'
 import { ElMessage } from 'element-plus'
 
 const chartRef = ref(null)
 const loading = ref(false)
+const submitLoading = ref(false)
 let chart = null
 
 const stat = ref({
@@ -41,6 +72,13 @@ const stat = ref({
   indicators: []
 })
 
+const behavior = ref({
+  todayVisitorCount: 0,
+  todaySubmitCount: 0
+})
+
+const studentSubmits = ref([])
+
 function formatRate(value) {
   const num = Number(value)
   return Number.isFinite(num) ? `${num.toFixed(1)}%` : '0.0%'
@@ -49,6 +87,11 @@ function formatRate(value) {
 function formatScore(value) {
   const num = Number(value)
   return Number.isFinite(num) ? num.toFixed(1) : '0.0'
+}
+
+function formatTime(value) {
+  if (!value) return '-'
+  return String(value).replace('T', ' ').slice(0, 16)
 }
 
 function renderChart() {
@@ -92,6 +135,32 @@ async function loadStat() {
   renderChart()
 }
 
+async function loadBehavior() {
+  try {
+    const res = await getTeacherOverview()
+    if (res.code === 200 && res.data) {
+      behavior.value = {
+        todayVisitorCount: res.data.todayVisitorCount ?? 0,
+        todaySubmitCount: res.data.todaySubmitCount ?? 0
+      }
+    }
+  } catch (e) {
+    // 行为统计失败不影响原有实训统计
+  }
+}
+
+async function loadStudentSubmits() {
+  submitLoading.value = true
+  try {
+    const res = await getTeacherStudentSubmits()
+    if (res.code === 200) studentSubmits.value = res.data || []
+  } catch (e) {
+    studentSubmits.value = []
+  } finally {
+    submitLoading.value = false
+  }
+}
+
 function exportCsv() {
   const indicators = stat.value.indicators || []
   const now = new Date()
@@ -110,17 +179,28 @@ function exportCsv() {
     ['已提交', stat.value.submitted ?? 0],
     ['完成率', formatRate(stat.value.completionRate)],
     ['平均分', formatScore(stat.value.avgScore)],
+    ['今日访问人数', behavior.value.todayVisitorCount ?? 0],
+    ['今日提交次数', behavior.value.todaySubmitCount ?? 0],
     [],
     ['评价指标', '平均分'],
-    ...indicators.map(item => [item.name, item.score])
+    ...indicators.map(item => [item.name, item.score]),
+    [],
+    ['学生账号', '姓名', '班级', '提交次数', '最近提交时间'],
+    ...studentSubmits.value.map(item => [
+      item.username,
+      item.realName || '',
+      item.className || '',
+      item.submitCount ?? 0,
+      formatTime(item.lastSubmitTime)
+    ])
   ]
 
   const csv = rows
-      .map(cols => cols.map(value => {
-        const text = value === null || value === undefined ? '' : String(value)
-        return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-      }).join(','))
-      .join('\r\n')
+    .map(cols => cols.map(value => {
+      const text = value === null || value === undefined ? '' : String(value)
+      return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+    }).join(','))
+    .join('\r\n')
 
   const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
@@ -132,7 +212,11 @@ function exportCsv() {
   ElMessage.success('统计报表已导出')
 }
 
-onMounted(loadStat)
+onMounted(() => {
+  loadStat()
+  loadBehavior()
+  loadStudentSubmits()
+})
 
 onBeforeUnmount(() => {
   if (chart) {
@@ -146,5 +230,13 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.stat-row {
+  margin-bottom: 18px;
+}
+
+.chart-row {
+  margin-top: 10px;
 }
 </style>
