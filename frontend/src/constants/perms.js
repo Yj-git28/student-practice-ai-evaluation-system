@@ -42,5 +42,12 @@ export const PERM = {
   PERM_GRANT: 'permission:grant',
 
   // 群聊
-  CHAT_LIST: 'chat:list'
+  CHAT_LIST: 'chat:list',
+
+  // 定时任务
+  SCHEDULE_LIST: 'schedule:list',
+  SCHEDULE_EDIT: 'schedule:edit',
+
+  // 站内通知
+  NOTICE_LIST: 'notice:list'
 }
