@@ -21,7 +21,8 @@
 ### 后端
 - Java 17、Spring Boot 4.1、Spring MVC / Security / WebSocket / Mail / Validation
 - 数据库：MySQL 8，Spring JDBC（`JdbcClient`，未使用 MyBatis）
-- 缓存与消息：Redis（权限/评分缓存、token 黑名单、登录失败锁定、Redis Stream 异步评分）
+- 缓存与消息：Redis（权限/评分缓存、token 黑名单、登录失败锁定）、Kafka / Redis Stream 二选一的 AI 初评异步队列
+- 流处理：Flink 1.20 独立作业模块 `flink-job`，消费已评分事件做分钟窗口实时聚合，结果回写 Kafka 与 MySQL 统计表
 - 鉴权：JWT（jjwt 0.12.6，HS256）
 
 ### 前端
@@ -42,12 +43,19 @@ student-practice-ai-evaluation-system
 │   │   ├── common/                 # 业务异常、统一返回包装 R
 │   │   ├── config/                 # 跨域、启动 Runner、数据范围解析
 │   │   ├── evaluation/             # 评价统计与 Redis 缓存
-│   │   ├── mq/                    # Redis Stream 消费者、队列与配置
+│   │   ├── mq/                    # 异步评分队列：生产者接口、Redis Stream 与 Kafka 两套实现
 │   │   ├── security/              # JWT 过滤器、鉴权注解、安全配置
 │   │   ├── system/                 # 用户 / 角色 / 权限 / 班级 / 日志管理
 │   │   ├── training/               # 实训与成果提交链路
 │   │   └── BackendApplication.java
 │   ├── src/main/resources/         # application.properties 与本地配置样例
+│   └── pom.xml
+├── flink-job/                      # Flink 独立流处理作业（实时统计聚合）
+│   ├── src/main/java/org/example/flink
+│   │   ├── TrainingStatJob.java    # 主作业：Kafka source → 窗口聚合 → Kafka/MySQL sink
+│   │   ├── config/                  # 环境变量配置（JobConfig）
+│   │   ├── model/                   # ScoredEvent / TrainingStat / StatAcc
+│   │   └── function/               # 解析、累加器、窗口输出函数
 │   └── pom.xml
 ├── frontend/                       # Vue3 + Vite 前端
 │   ├── src/
@@ -55,7 +63,7 @@ student-practice-ai-evaluation-system
 │   │   ├── App.vue  main.js  style.css
 │   ├── vite.config.js              # /api、/ws 代理到后端 8080
 │   └── package.json
-├── deploy/                         # 部署：Nginx 模板、Redis 脚本、部署包
+├── deploy/                         # 部署：Nginx 模板、Redis 脚本、Kafka compose 与启动脚本
 ├── docs/                           # 项目文档、数据库 SQL 脚本
 ├── uploads/                        # 本地上传文件（运行时生成，不入库）
 ├── .gitignore
@@ -71,6 +79,8 @@ student-practice-ai-evaluation-system
 | Node.js | 18+，配套 npm |
 | MySQL | 8.x |
 | Redis | 5+（需支持 Stream） |
+| Kafka | 4.x（可选，仅 `app.mq.broker=kafka` 时需要） |
+| Flink | 1.20（可选，仅运行实时统计作业 `flink-job` 时需要，JDK 17） |
 
 ## 五、快速开始
 
@@ -84,7 +94,7 @@ cd student-practice-ai-evaluation-system
 ### 2. 初始化数据库
 
 1. 新建数据库 `training_eval`（字符集 `utf8mb4`）。
-2. 按 `docs/backend/sql/README.md` 中的顺序执行 SQL 脚本（V3 → V10），脚本均为幂等、可重复执行。
+2. 按 `docs/backend/sql/README.md` 中的顺序执行 SQL 脚本（V3 → V14），脚本均为幂等、可重复执行。
 
 ### 3. 启动后端
 
@@ -114,7 +124,11 @@ npm run dev
 
 - 主配置 `application.properties` 使用环境变量占位：`DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_HOST`、`REDIS_PORT`、`JWT_SECRET`、`MAIL_*`、`MQ_*` 等；本地配置 `application-local.properties` 覆盖默认值。
 - **邮件验证码**：SMTP 配置留空时走 mock 模式，验证码打印到后端日志；填齐后走真实 JavaMailSender 发送。
-- **异步评分**：`app.mq.enabled=true` 时提交成果后投递 Redis Stream、后台异步初评；`false` 时退回同步算分。
+- **异步评分**：`app.mq.enabled=true` 时提交成果后投递消息、后台异步初评；`false` 时退回同步算分。
+  - `app.mq.broker=kafka` 走 Kafka（topic `ai-score-topic`，失败重试 3 次后转 `ai-score-topic.DLT`），需先启动 broker；
+  - `app.mq.broker=redis`（默认）走 Redis Stream，零额外部署；
+  - 两种队列共用同一份消息契约，切换只改这一行配置。详见 `docs/Kafka异步评分接入说明.md`。
+- **实时统计（Flink）**：`flink-job` 消费 `ai-scored-event-topic`，按实训做 60 秒事件时间窗口聚合，结果写回 `training-stat-topic` 与 MySQL `training_stat` 表；配置走环境变量，详见 `docs/Flink实时统计接入说明.md`。
 
 ## 七、部署（可选）
 
@@ -134,4 +148,4 @@ npm run dev
 
 - **不要提交**：`application-local.properties`（数据库密码、JWT 密钥）、证书私钥、`node_modules`、`target`、`dist`、运行日志、`uploads/`。
 - 仓库不含依赖：前端必须执行 `npm install`，后端由 Maven 自动拉取依赖。
-- **AI 初评当前为模拟评分**；大模型接入点已预留于 `mq/AiScoreConsumer` 与实训评分链路，后续可在此接入云端 / 本地大模型 API。
+- **AI 初评当前为模拟评分**；大模型接入点已预留于 `mq/AiScoreConsumer`、`mq/kafka/KafkaAiScoreConsumer` 与实训评分链路，后续可在此接入云端 / 本地大模型 API。

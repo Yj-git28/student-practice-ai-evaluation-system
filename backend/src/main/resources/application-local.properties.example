@@ -35,3 +35,12 @@ app.upload.dir=uploads
 # ===== 消息队列（Redis Stream）=====
 # true：提交后异步评分（先返回 QUEUED）；false：退回同步算分
 app.mq.enabled=true
+
+# ===== 大模型初评（可选）=====
+# 不填 key → 提交时自动降级为本地模拟打分，不影响流程
+# 也可由管理员在"系统配置"页填一次，全组共用同一个 key
+app.ai.enabled=true
+app.ai.mode=cloud
+app.ai.api-key=请填写 DeepSeek 的 sk- 密钥（留空则降级）
+app.ai.model=deepseek-chat
+app.ai.base-url=https://api.deepseek.com/v1

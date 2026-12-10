@@ -15,7 +15,8 @@ const componentMap = {
   '/system/permission': () => import('@/views/layout/admin/PermissionManage.vue'),
   '/system/schedule':  () => import('@/views/layout/admin/ScheduleManage.vue'),
   '/notice':           () => import('@/views/layout/NoticeList.vue'),
-  '/chat':            () => import('@/views/layout/ChatRoom.vue')
+  '/chat':            () => import('@/views/layout/ChatRoom.vue'),
+  '/global-search':   () => import('@/components/GlobalSearch.vue')
 }
 
 const Layout = () => import('@/components/LayoutMain.vue')

@@ -1,0 +1,38 @@
+全局搜索交接说明（feat/es-search）
+
+分支：feat/es-search   基线提交：1b546d0
+本包只含源码，不含 node_modules / target / run-logs / 本机启动脚本（含密码）。
+
+一、怎么用
+1) 如果你的仓库已经和我的同源：
+   git fetch origin feat/es-search
+   git merge origin/feat/es-search
+   冲突可能出现在 pom.xml、application.properties、LayoutMain.vue，其他文件基本都是新增。
+2) 如果你的仓库不是同一个，就把本包解压后按目录覆盖到你的工程里（目录结构完全一致）。
+
+二、新增的后端代码（都在 backend/src/main/java/org/example/backend/search/）
+EsClient / GlobalSearchService / SearchSyncService / PinyinUtil
+SearchLogService / RateLimitService / SearchRateLimitException
+SearchRetryQueue / SearchRetryConsumer
+controller/GlobalSearchController、mapper/SearchIndexMapper
+
+三、改动的已有文件
+backend/pom.xml                         新增 pinyin4j 依赖
+backend/src/main/resources/application.properties  新增 app.es.* 与 app.search.rate-limit.*
+backend/.../common/GlobalExceptionHandler.java     新增 429 处理
+backend/.../training/service/TrainingService.java          3 处双写
+backend/.../training/service/TrainingResultService.java    3 处双写
+frontend/src/components/GlobalSearch.vue    新增搜索组件
+frontend/src/components/LayoutMain.vue      挂载搜索组件
+frontend/src/utils/request.js               允许静默请求（联想失败不弹全局错误）
+
+四、起之前必须准备
+1) Elasticsearch 8.8.1 + analysis-smartcn 插件（见 ES-安装说明.md）
+2) Redis（补偿队列用 Stream，需要 Redis 5+）
+3) application.properties 里 DB_URL/DB_USERNAME/DB_PASSWORD 配自己的库
+   注意 Redis 默认端口写的是 6380，本机是 6379 就设 REDIS_PORT=6379
+4) 启动顺序：ES -> Redis -> 后端 -> 前端；后端连不上库会直接退出，索引也不会初始化
+
+五、验证是否装对了
+curl http://127.0.0.1:9200/_cat/aliases?h=alias,index
+登录后 GET /api/search/es/status 应返回 reachable=true

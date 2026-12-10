@@ -3,6 +3,9 @@
 *.iml
 *.iws
 
+# 本地工作记录/代理缓存，不入库
+.workbuddy/
+
 # Vue前端
 node_modules/
 frontend/dist/
@@ -12,6 +15,9 @@ frontend/.vite/
 backend/target/
 backend/*.log
 backend/src/main/resources/application-local.properties
+
+# Flink 流处理作业模块打包产物
+flink-job/target/
 
 #系统文件
 .DS_Store

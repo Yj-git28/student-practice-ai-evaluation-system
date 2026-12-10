@@ -3,6 +3,7 @@ import org.example.backend.training.service.TrainingResultService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -22,8 +23,11 @@ import java.util.Map;
  * 失败处理：
  *   失败不 ACK，消息留在 PENDING，靠 reclaimStale 重投；
  *   连续失败达到 app.mq.max-attempts（默认 3）次 → 转死信 mq:ai:score:dead 并 ACK，避免无限重试。
+ *
+ * 仅在 app.mq.broker=redis（默认）时生效；app.mq.broker=kafka 时由 KafkaAiScoreConsumer 接管。
  */
 @Component
+@ConditionalOnProperty(prefix = "app.mq", name = "broker", havingValue = "redis", matchIfMissing = true)
 public class AiScoreConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(AiScoreConsumer.class);
@@ -103,13 +107,15 @@ public class AiScoreConsumer {
         Map<String, String> body = stringify(record.getValue());
         String attemptKey = ATTEMPT_PREFIX + recordId;
         try {
+            AiScoreMessage message = AiScoreMessage.fromMap(record.getValue());
+            message.validate();
             results.applyAiScore(
-                    toLong(body.get("resultId")),
-                    toLong(body.get("trainingId")),
-                    toLong(body.get("userId")),
-                    body.get("username"),
-                    body.get("fileName"),
-                    body.get("filePath"));
+                    message.getResultId(),
+                    message.getTrainingId(),
+                    message.getUserId(),
+                    message.getUsername(),
+                    message.getFileName(),
+                    message.getFilePath());
             queue.acknowledge(recordId);
             redis.delete(attemptKey);
             log.info("AI 初评完成 resultId={} recordId={}", body.get("resultId"), recordId);
@@ -134,17 +140,6 @@ public class AiScoreConsumer {
             return count == null ? 1 : count;
         } catch (Exception ignored) {
             return 1;
-        }
-    }
-
-    private Long toLong(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        try {
-            return Long.valueOf(value.trim());
-        } catch (NumberFormatException e) {
-            return null;
         }
     }
 

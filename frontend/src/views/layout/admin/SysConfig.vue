@@ -28,6 +28,48 @@
         <el-button type="primary" :loading="saving" v-has-perm="'config:update'" @click="saveConfig">保存系统配置</el-button>
       </el-form-item>
     </el-form>
+
+    <el-divider content-position="left">今日行为概览</el-divider>
+    <el-row :gutter="16" class="stat-row" v-loading="overviewLoading">
+      <el-col :span="8">
+        <el-statistic title="今日访问人数" :value="overview.todayVisitorCount" />
+      </el-col>
+      <el-col :span="8">
+        <el-statistic title="今日提交次数" :value="overview.todaySubmitCount" />
+      </el-col>
+      <el-col :span="8">
+        <el-statistic title="失败接口数量" :value="overview.failedApiCount" />
+      </el-col>
+    </el-row>
+
+    <el-divider content-position="left">学生提交次数</el-divider>
+    <el-table :data="studentSubmits" border v-loading="submitLoading" max-height="320" empty-text="暂无提交记录">
+      <el-table-column prop="username" label="账号" min-width="120" />
+      <el-table-column prop="realName" label="姓名" min-width="120">
+        <template #default="{ row }">{{ row.realName || '-' }}</template>
+      </el-table-column>
+      <el-table-column prop="className" label="班级" min-width="160">
+        <template #default="{ row }">{{ row.className || '-' }}</template>
+      </el-table-column>
+      <el-table-column prop="submitCount" label="提交次数" width="100" />
+      <el-table-column label="最近提交时间" width="180">
+        <template #default="{ row }">{{ formatTime(row.lastSubmitTime) }}</template>
+      </el-table-column>
+    </el-table>
+
+    <el-divider content-position="left">今日失败接口</el-divider>
+    <el-table :data="failedApis" border v-loading="failedLoading" max-height="280" empty-text="暂无失败接口">
+      <el-table-column prop="apiUrl" label="接口地址" min-width="260" show-overflow-tooltip />
+      <el-table-column prop="method" label="方法" width="90" />
+      <el-table-column prop="failCount" label="失败次数" width="100" />
+      <el-table-column prop="sampleStatus" label="状态码" width="100">
+        <template #default="{ row }">{{ row.sampleStatus || '-' }}</template>
+      </el-table-column>
+      <el-table-column label="最近失败时间" width="180">
+        <template #default="{ row }">{{ formatTime(row.lastFailTime) }}</template>
+      </el-table-column>
+    </el-table>
+
     <el-divider>系统操作日志查询</el-divider>
     <div class="log-tools">
       <el-button size="small" @click="loadLogs">刷新</el-button>
@@ -45,6 +87,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import request from '@/utils/request'
+import { getAdminOverview, getAdminStudentSubmits, getAdminFailedApis } from '@/utils/statsApi'
 import { ElMessage } from 'element-plus'
 
 const modelMode = ref('cloud')
@@ -57,6 +100,17 @@ const saving = ref(false)
 
 const logList = ref([])
 const logLoading = ref(false)
+
+const overview = ref({
+  todayVisitorCount: 0,
+  todaySubmitCount: 0,
+  failedApiCount: 0
+})
+const overviewLoading = ref(false)
+const studentSubmits = ref([])
+const submitLoading = ref(false)
+const failedApis = ref([])
+const failedLoading = ref(false)
 
 async function loadConfig() {
   configLoading.value = true
@@ -116,6 +170,48 @@ async function loadLogs() {
   }
 }
 
+async function loadOverview() {
+  overviewLoading.value = true
+  try {
+    const res = await getAdminOverview()
+    if (res.code === 200 && res.data) {
+      overview.value = {
+        todayVisitorCount: res.data.todayVisitorCount ?? 0,
+        todaySubmitCount: res.data.todaySubmitCount ?? 0,
+        failedApiCount: res.data.failedApiCount ?? 0
+      }
+    }
+  } catch (e) {
+    // 统计失败不影响配置页
+  } finally {
+    overviewLoading.value = false
+  }
+}
+
+async function loadStudentSubmits() {
+  submitLoading.value = true
+  try {
+    const res = await getAdminStudentSubmits()
+    if (res.code === 200) studentSubmits.value = res.data || []
+  } catch (e) {
+    studentSubmits.value = []
+  } finally {
+    submitLoading.value = false
+  }
+}
+
+async function loadFailedApis() {
+  failedLoading.value = true
+  try {
+    const res = await getAdminFailedApis()
+    if (res.code === 200) failedApis.value = res.data || []
+  } catch (e) {
+    failedApis.value = []
+  } finally {
+    failedLoading.value = false
+  }
+}
+
 function formatTime(value) {
   if (!value) return '-'
   return String(value).replace('T', ' ').slice(0, 19)
@@ -124,6 +220,9 @@ function formatTime(value) {
 onMounted(() => {
   loadConfig()
   loadLogs()
+  loadOverview()
+  loadStudentSubmits()
+  loadFailedApis()
 })
 </script>
 <style scoped>
@@ -137,5 +236,9 @@ onMounted(() => {
 .log-tools .tip {
   color: #909399;
   font-size: 12px;
+}
+
+.stat-row {
+  margin-bottom: 10px;
 }
 </style>
