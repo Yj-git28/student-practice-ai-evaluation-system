@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '@/stores/useUserStore'
 import { usePermissionStore } from '@/stores/usePermissionStore'
+import { trackPageView } from '@/utils/behavior'
 
 // 只放不需要登录的静态路由
 const constantRoutes = [
@@ -67,6 +68,12 @@ router.beforeEach(async (to, from, next) => {
   }
 
   next()
+})
+
+router.afterEach((to, from) => {
+  if (to.path && to.path !== '/login' && to.path !== '/403') {
+    trackPageView(to, from)
+  }
 })
 
 export default router
