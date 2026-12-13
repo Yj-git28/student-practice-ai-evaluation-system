@@ -1,0 +1,66 @@
+# 项目依赖服务：Nginx + Kafka + Redis 一键启动
+# 用法：在本目录执行  docker compose -f docker-compose.services.yml up -d
+#
+# 端口：
+#   Nginx   80    （托管前端 dist + 反代 /api、/ws 到后端 8080）
+#   Kafka   9092  （KRaft 单节点，无需 ZooKeeper）
+#   Redis   6379  （无密码）
+# MySQL 使用组内共享库 10.23.39.195:3306，不在此文件。
+
+services:
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: group10-nginx
+    ports:
+      - "80:80"
+    volumes:
+      # 前端构建产物
+      - ../../frontend/dist:/usr/share/nginx/html:ro
+      # 自定义配置
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    extra_hosts:
+      # 让容器能访问 Windows 宿主机上的后端 8080
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: group10-kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 3
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: group10-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  kafka-data:
+  redis-data:

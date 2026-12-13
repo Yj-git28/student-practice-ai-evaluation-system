@@ -71,9 +71,9 @@ Kafka topic: ai-scored-event-topic（由后端应用启动自动创建）
 | `FLINK_SOURCE_TOPIC` | `ai-scored-event-topic` | 输入主题（已评分事件） |
 | `FLINK_SINK_TOPIC` | `training-stat-topic` | 输出主题（聚合结果） |
 | `FLINK_GROUP_ID` | `flink-stat` | Kafka 消费组 ID |
-| `JDBC_URL` | `jdbc:mysql://10.23.39.195:3306/training_eval?...` | MySQL 连接串 |
-| `JDBC_USERNAME` | `yujie` | 数据库账号 |
-| `JDBC_PASSWORD` | `123456` | 数据库密码 |
+| `JDBC_URL` | 必填，无默认值 | MySQL 连接串，例如 `jdbc:mysql://<主机>:3306/training_eval?...` |
+| `JDBC_USERNAME` | 必填，无默认值 | 数据库账号 |
+| `JDBC_PASSWORD` | 必填，无默认值 | 数据库密码 |
 | `FLINK_WINDOW_SECONDS` | `60` | 窗口长度（秒） |
 
 后端侧相关配置（`application.properties`）：

@@ -1,8 +1,7 @@
 package org.example.flink.config;
 
 /**
- * 作业配置：全部走环境变量覆盖，未设置时用本地开发默认值。
- * 与后端 application-local.properties 保持同一套默认地址。
+ * 作业配置：Kafka 参数有本地默认值；数据库参数必须由环境变量提供。
  */
 public class JobConfig {
 
@@ -33,15 +32,23 @@ public class JobConfig {
                 env("FLINK_SOURCE_TOPIC", "ai-scored-event-topic"),
                 env("FLINK_SINK_TOPIC", "training-stat-topic"),
                 env("FLINK_GROUP_ID", "flink-stat"),
-                env("JDBC_URL", "jdbc:mysql://10.23.39.195:3306/training_eval?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"),
-                env("JDBC_USERNAME", "yujie"),
-                env("JDBC_PASSWORD", "123456"),
+                requiredEnv("JDBC_URL"),
+                requiredEnv("JDBC_USERNAME"),
+                requiredEnv("JDBC_PASSWORD"),
                 Long.parseLong(env("FLINK_WINDOW_SECONDS", "60")));
     }
 
     private static String env(String key, String defaultValue) {
         String value = System.getenv(key);
         return value == null || value.isBlank() ? defaultValue : value;
+    }
+
+    private static String requiredEnv(String key) {
+        String value = System.getenv(key);
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException("缺少必要环境变量：" + key);
+        }
+        return value;
     }
 
     public String getKafkaBootstrap() {

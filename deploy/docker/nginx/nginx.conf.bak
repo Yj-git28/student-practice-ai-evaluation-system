@@ -1,0 +1,31 @@
+server {
+    listen       80;
+    server_name  localhost;
+
+    # 前端静态页面（dist 挂载到 /usr/share/nginx/html）
+    location / {
+        root   /usr/share/nginx/html;
+        index  index.html index.htm;
+        try_files $uri $uri/ /index.html;   # Vue history 路由回退
+    }
+
+    # API 反向代理到后端 8080
+    location /api/ {
+        proxy_pass http://host.docker.internal:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_connect_timeout 60s;
+        proxy_read_timeout 300s;
+    }
+
+    # WebSocket（实训群聊）反向代理
+    location /ws {
+        proxy_pass http://host.docker.internal:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 600s;
+    }
+}
