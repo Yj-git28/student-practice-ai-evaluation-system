@@ -1,160 +1,154 @@
-# 本机依赖服务一键启动（Docker Compose）
+# 全栈一键启动（Docker Compose 干净环境部署）
 
-用 Docker 代替手动安装 Nginx / Redis / Kafka / Elasticsearch / MySQL，一条命令拉起整套本机依赖。
+用 Docker 在**干净环境**下一条命令拉起整套系统：Nginx + 后端 + Kafka + Redis + MySQL + ES。
+宿主机只需安装 Docker Desktop（含 WSL2），**不需要本机 JDK / Maven / Node / MySQL / Redis / ES / Kafka**。
 
-## 用哪个文件
-
-推荐用 **`docker-compose.services.yml`**（Nginx + Kafka + Redis + ES + MySQL 五个服务）：
+## 一键启动
 
 ```powershell
 cd D:\Group10SE\student-practice-ai-evaluation-system\deploy\docker
-docker compose -f docker-compose.services.yml up -d
+docker compose -f docker-compose.services.yml up -d --build
 ```
 
-> 另一个 `docker-compose.yml` 是早期版本（Redis + Kafka + ES，ES 用空的 Docker 卷），保留作参考，日常用上面那个即可。
+首次会构建后端镜像、ES 镜像（装 smartcn 插件）并导入 MySQL 快照，需几分钟；之后都是秒级启动。
+启动后浏览器打开：
+
+```text
+https://localhost
+```
+
+> 另一个 `docker-compose.yml` 是早期版本（仅 Redis + Kafka + ES），保留作参考，日常用上面那个即可。
+
+## 包含的服务（docker-compose.services.yml）
+
+| 服务 | 容器名 | 镜像 | 宿主机端口 | 说明 |
+|---|---|---|---|---|
+| Nginx | group10-nginx | nginx:1.25-alpine | 80 / 443 | 托管前端 `frontend-dist` + 反代 /api、/ws 到**容器内**后端；80 跳 443 HTTPS |
+| 后端 | group10-backend | 自建（JDK17 + fat jar） | 8080 | Spring Boot 应用，连接全部走容器网络服务名 |
+| Kafka | group10-kafka | apache/kafka:3.7.0 | 9092 | KRaft 单节点，双监听（容器 `kafka:9092` / 宿主机 `127.0.0.1:9092`） |
+| Redis | group10-redis | redis:7-alpine | 6379 | 无密码 |
+| Elasticsearch | group10-elasticsearch | 自建（8.8.1 + smartcn） | 9200 | 关闭安全认证，单节点，挂载项目内自带数据（158 文档） |
+| MySQL | group10-mysql | mysql:8.0 | 3307 | 容器内 3306；首次启动自动导入共享库快照 |
+
+数据流：
+
+```text
+浏览器 → Nginx(443) → backend:8080 → mysql / redis / kafka / elasticsearch（容器服务名）
+```
 
 ## 只发这个 docker 文件夹可以吗？
 
-**可以。** 本目录已经自包含，所有挂载都使用相对路径，不依赖外面的 `frontend/dist` 或 `deploy/nginx/cert`：
+**可以，全栈都能跑。** 本目录已自包含，所有挂载都是相对路径：
 
 ```text
 deploy/docker/
 ├─ docker-compose.services.yml
 ├─ nginx/nginx.conf
 ├─ cert/                  # cert.pem、key.pem、mkcert-rootCA.pem
-├─ frontend-dist/         # 前端构建产物，已复制进来
+├─ frontend-dist/         # 前端构建产物
+├─ backend/               # 后端 Dockerfile + app.jar（已构建好的 fat jar）
 ├─ es/                    # ES 镜像构建上下文（Dockerfile + 插件）
 ├─ es-data/               # ES 数据（158 条文档）
 └─ mysql/initdb/          # MySQL 初始化快照
 ```
 
-对方解压到任意目录后，在本目录执行 `docker compose -f docker-compose.services.yml up -d` 即可。
+对方解压到任意目录后，在本目录执行 `docker compose -f docker-compose.services.yml up -d --build` 即可，无需后端源码、无需 JDK/Maven。
 
-注意两点：
+HTTPS 安全锁：证书由 mkcert 本地 CA 签发。若希望对方浏览器也显示安全锁，把 `cert/mkcert-rootCA.pem` 导入"受信任的根证书颁发机构"。不导入也能用，只是浏览器提示不安全。
 
-1. **后端 8080 不在这个文件夹里**，仍需对方单独启动后端；否则页面能开，但点功能会 502。
-2. **HTTPS 安全锁**：证书由 mkcert 本地 CA 签发。若希望对方浏览器也显示安全锁，让对方把本目录 `cert/mkcert-rootCA.pem` 导入“受信任的根证书颁发机构”。不导入也能用，只是浏览器会提示不安全。
+## 后端是怎么容器化的
 
-## 包含的服务（docker-compose.services.yml）
-
-| 服务 | 容器名 | 镜像 | 端口 | 说明 |
-|---|---|---|---|---|
-| Nginx | group10-nginx | nginx:1.25-alpine | 80 / 443 | 托管本目录自带 `frontend-dist` + 反代 /api、/ws 到后端 8080；80 跳 443 HTTPS |
-| Redis | group10-redis | redis:7-alpine | 6379 | 无密码 |
-| Kafka | group10-kafka | apache/kafka:3.7.0 | 9092 | KRaft 单节点，无需 ZooKeeper，自动建 topic |
-| Elasticsearch | group10-elasticsearch | 自建（8.8.1 + smartcn） | 9200 | 关闭安全认证，单节点，**挂载项目内自带数据** |
-| MySQL | group10-mysql | mysql:8.0 | 3307 | 容器内部 3306；宿主机映射 3307，首次启动自动导入共享库快照 |
-
-## MySQL 说明（重要）
-
-- 镜像首次启动时会自动执行 `mysql/initdb/00-training_eval.sql`，把共享库快照导入本机容器。
-- 数据存在 Docker 卷 `mysql-data` 中，`docker compose down` 不会丢；只有 `docker compose down -v` 才会清空。
-- **初始化脚本只在数据卷为空时执行一次**。如果你想换成最新的共享库快照：
-  1. 重新导出 `mysql/initdb/00-training_eval.sql`；
-  2. 执行 `docker compose -f docker-compose.services.yml down -v`（会清空 Kafka / Redis / MySQL 数据卷）；
-  3. 再执行 `up -d`。
-- 快照来自组内共享库 `10.23.39.195:3306`。后续共享库里的数据变更**不会自动同步**到容器，需要重新导出。
-- 容器账号与 `backend/src/main/resources/application-local.properties.example` 中的示例保持一致；正式部署前请修改演示密码。
-- 当前 compose 把容器 3306 映射到宿主机 **3307**，因为本机已有一个 MySQL 占用 3306。后端连接串也已同步使用 3307。若别人机器 3307 被占用，可同时修改 compose 端口映射和后端 `spring.datasource.url`。
-
-## 使用方法
-
-在本目录（`deploy/docker`）打开 PowerShell：
+- `backend/Dockerfile`：基于 `eclipse-temurin:17-jre-jammy`，把 `app.jar` 打成镜像，健康检查用 `/dev/tcp` 探活 8080。
+- `app.jar` 来自 `backend/target/backend-0.0.1-SNAPSHOT.jar`。**升级后端代码后需重新构建并复制**：
 
 ```powershell
-# 启动全部五个服务（首次 ES 需构建镜像装插件，MySQL 需导入快照，会慢几分钟）
-docker compose -f docker-compose.services.yml up -d
+cd <项目>\backend
+mvn -DskipTests package
+copy target\backend-0.0.1-SNAPSHOT.jar <项目>\deploy\docker\backend\app.jar
+```
 
-# 查看运行状态
+- 容器里用 `SPRING_PROFILES_ACTIVE=docker` 禁用 `application-local.properties` 里写死的 `127.0.0.1` 地址，改用 compose 注入的环境变量：
+  - `DB_URL` → `jdbc:mysql://mysql:3306/...`（容器服务名 + 容器端口 3306）
+  - `REDIS_HOST=redis`、`KAFKA_BOOTSTRAP_SERVERS=kafka:9092`、`APP_ES_URL=http://elasticsearch:9200`
+  - `APP_MQ_BROKER=kafka`（演示消息队列）、`APP_UPLOAD_DIR=/app/uploads`（挂卷持久化）
+
+## Kafka 双监听说明
+
+容器网络内与宿主机访问 Kafka 用不同端口，互不干扰：
+
+- **容器内**（后端）连 `kafka:9092`（INTERNAL 监听器）
+- **宿主机**（Flink 手动任务 / IDEA 调试）连 `127.0.0.1:9092`（映射到容器 19092 的 EXTERNAL 监听器）
+
+所以你之前手动启动 Flink 用的 `KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:9092` **不用改**。
+
+## MySQL 说明
+
+- 首次启动自动执行 `mysql/initdb/00-training_eval.sql` 导入共享库快照（25 表、3 视图、132 用户）。
+- 数据存在卷 `mysql-data`，`docker compose down` 不丢；只有 `down -v` 才清空。
+- 初始化脚本只在数据卷为空时执行一次。换快照：重新导出 SQL → `down -v` → `up -d --build`。
+- 快照来自 `10.23.39.195`，后续共享库变更不会自动同步。
+- 容器账号 yujie / 123456 是演示值，正式部署请用环境变量覆盖。
+- 宿主机映射 3307 是因为本机 3306 常被占用；别人机器若 3307 也占用，改 compose 端口映射即可（容器内仍是 3306，后端 DB_URL 用服务名不受影响）。
+
+## 常用命令
+
+```powershell
+# 启动/重建全部
+docker compose -f docker-compose.services.yml up -d --build
+
+# 查看状态（6 个都应 healthy）
 docker compose -f docker-compose.services.yml ps
 
 # 查看日志
 docker compose -f docker-compose.services.yml logs -f
+docker compose -f docker-compose.services.yml logs -f backend
 
-# 停止（不删数据）
+# 停止（保留数据）
 docker compose -f docker-compose.services.yml down
 
-# 只重启某个服务，例如 MySQL
-docker compose -f docker-compose.services.yml restart mysql
+# 只重启某服务
+docker compose -f docker-compose.services.yml restart backend
 ```
 
-## 验证
+## 验证清单
 
 ```powershell
+# 后端直连
+curl http://127.0.0.1:8080/api/auth/captcha        # 应 200
+
+# 经 Nginx HTTPS
+curl -k -I https://localhost                        # 应 200
+
 # Redis → PONG
 docker exec group10-redis redis-cli ping
 
-# Kafka（列出 topic，空列表也正常）
-docker exec group10-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
-
-# ES（集群名 group10-search，含 smartcn 插件，158 条文档）
-curl http://127.0.0.1:9200
+# ES（含 smartcn，158 文档）
 curl http://127.0.0.1:9200/_cat/indices?v
-curl http://127.0.0.1:9200/_cat/plugins
 
-# MySQL（应能看到 training_eval 库）
-docker exec group10-mysql mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SHOW DATABASES;"
+# MySQL（应看到 training_eval）
+docker exec -e MYSQL_PWD=<root密码> group10-mysql mysql -uroot -e "SHOW DATABASES;"
 
-# 前端 + HTTPS
-浏览器打开 https://localhost
+# 浏览器打开 https://localhost，登录后用顶部全局搜索框搜"实训"应命中 26 条
 ```
 
-## 数据说明（重要）
-
-- **ES 数据**已复制到项目内 `deploy/docker/es-data`，里面有已经灌好的 `global_search_v2` 索引（158 条文档）和 `global_search` 别名。使用相对路径挂载，发给别人解压到任意目录都能用。`docker compose down` 不会删这些数据。
-- **启动 ES 容器前，先确保本机独立安装的 ES 没在运行**（占用 9200 端口会冲突）。本机 ES 和 Docker ES 二选一。
-- ES 容器配置里 `cluster.name: group10-search`，与之前的本机 ES 保持一致。
-- Kafka / Redis / MySQL 数据存在 Docker 卷（`kafka-data` / `redis-data` / `mysql-data`）里，`docker compose down` 不丢，只有 `down -v` 才清空。
-- MySQL 初始化脚本在 `deploy/docker/mysql/initdb/`，打包发给别人时**必须一起带上**。
-
-## 与项目配置的对应
-
-`backend/src/main/resources/application-local.properties` 中：
-
-```properties
-spring.datasource.url=jdbc:mysql://127.0.0.1:3307/training_eval?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
-spring.data.redis.host=127.0.0.1        # 对应 redis 容器 6379
-spring.kafka.bootstrap-servers=127.0.0.1:9092   # 对应 kafka 容器 9092
-app.es.url=http://127.0.0.1:9200        # 对应 es 容器 9200（默认值）
-```
-
-容器端口都映射到 `127.0.0.1`，后端配置不用再改。
-
-## 注意
-
-- 后端（8080）需单独启动：nginx 的 `/api`、`/ws` 反代到它，不启动后端的话前端页面能看但点功能会 502。
-- ES 首次构建要从 elastic.co 拉基础镜像并下载 smartcn 插件，需要能访问外网。
-- 顶部栏的全局搜索框依赖后端 `/api/search/*` + ES，三者都在跑才能出结果。
-- 打包给其他同学时，直接发整个 `deploy/docker` 文件夹即可（已自包含 `mysql/initdb`、`es-data`、`frontend-dist`、`cert`）。对方还需自行准备后端 8080，并确保本机没有占用 80/443/3307/6379/9092/9200 端口的服务。Docker 安装在 C 盘还是 D 盘不影响使用。
-
-## 从 GitHub 拉取后怎么跑
-
-先确认仓库里真的包含以下文件（它们不是二进制大文件，但一定要提交上去）：
-
-```text
-deploy/docker/                      整个目录
-deploy/docker/cert/key.pem          HTTPS 私钥（已在 .gitignore 里加例外）
-deploy/docker/frontend-dist/        前端构建产物
-deploy/docker/es-data/              ES 数据
-deploy/docker/mysql/initdb/         数据库快照
-```
-
-然后：
+容器内服务连通性可在 backend 容器里验证：
 
 ```powershell
-# 1. 启动 Docker 依赖服务
-cd <仓库目录>\deploy\docker
-docker compose -f docker-compose.services.yml up -d
-
-# 2. 另开一个终端，构建并启动后端（需要 JDK 17 + Maven，首次需联网拉依赖）
-cd <仓库目录>\backend
-mvn -DskipTests package
-java -jar target\backend-0.0.1-SNAPSHOT.jar
-
-# 3. 浏览器打开
-# https://localhost
+docker exec group10-backend getent hosts mysql redis kafka elasticsearch
 ```
 
-`application.properties` 已给数据库账号、密码和 JWT 密钥设置本地演示默认值，所以别人即使没有 `application-local.properties` 也能启动后端。正式部署请用环境变量覆盖，不要沿用演示值。
+## 数据持久化
 
-如果对方希望浏览器显示 HTTPS 安全锁，把 `deploy/docker/cert/mkcert-rootCA.pem` 导入“受信任的根证书颁发机构”。
+- ES 数据：`es-data/`（相对路径，随包分发）
+- MySQL：`mysql-data` 卷
+- Kafka / Redis：`kafka-data` / `redis-data` 卷
+- 上传文件：`backend-uploads` 卷（容器内 `/app/uploads`）
+
+`docker compose down` 都不删；只有 `down -v` 清空 Docker 卷。
+
+## 注意事项
+
+- ES 首次构建要从 elastic.co 拉基础镜像并下载 smartcn 插件，需要外网。
+- **启动容器 ES 前先停掉本机独立安装的 ES**，否则 9200 端口冲突。
+- 需要空闲端口：80 / 443 / 8080 / 3307 / 6379 / 9092 / 9200。
+- Docker 安装在 C 盘还是 D 盘不影响使用（本项目已用目录联接迁到 D 盘，对包无影响）。

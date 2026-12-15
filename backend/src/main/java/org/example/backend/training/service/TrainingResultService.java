@@ -14,6 +14,7 @@ import org.example.backend.training.mapper.TrainingResultMapper;
 import org.example.backend.common.BizException;
 import org.example.backend.config.DataScopeResolver;
 import org.example.backend.evaluation.service.EvaluationCacheService;
+import org.example.backend.mq.AiScoreDeduplicator;
 import org.example.backend.mq.AiScoreMessage;
 import org.example.backend.mq.AiScorePublisher;
 import org.example.backend.mq.ScoredEventPublisher;
@@ -59,6 +60,7 @@ public class TrainingResultService {
     private final AiScoreClient aiClient;
     private final AiScorePublisher publisher;
     private final ScoredEventPublisher scoredEventPublisher;
+    private final AiScoreDeduplicator deduplicator;
 
     /** 上传根目录，可用 app.upload.dir 覆盖；默认项目目录下 uploads */
     @Value("${app.upload.dir:uploads}")
@@ -70,13 +72,15 @@ public class TrainingResultService {
 
     public TrainingResultService(TrainingResultMapper mapper, DataScopeResolver dataScopeResolver,
                                  EvaluationCacheService cache, AiScoreClient aiClient,
-                                 AiScorePublisher publisher, ScoredEventPublisher scoredEventPublisher) {
+                                 AiScorePublisher publisher, ScoredEventPublisher scoredEventPublisher,
+                                 AiScoreDeduplicator deduplicator) {
         this.mapper = mapper;
         this.dataScopeResolver = dataScopeResolver;
         this.cache = cache;
         this.aiClient = aiClient;
         this.publisher = publisher;
         this.scoredEventPublisher = scoredEventPublisher;
+        this.deduplicator = deduplicator;
     }
 
     public Map<String, Object> page(LoginUser user, int page, int size) {
@@ -196,22 +200,31 @@ public class TrainingResultService {
         if (resultId == null || trainingId == null || userId == null) {
             throw new BizException(4002, "消息缺少必要字段");
         }
-        Path storedFile = Paths.get(filePath == null ? "" : filePath).toAbsolutePath().normalize();
-        Map<String, Object> ai = aiResult(trainingId, userId, username, fileName, storedFile);
-        int score = ((Number) ai.get("aiScore")).intValue();
-        mapper.updateAi(resultId, score, String.valueOf(ai.get("aiComment")));
-        cache.evictStats();          // 平均分口径变了，看板作废
+        // 幂等去重：重复消息直接跳过；处理失败时释放占位，允许重试重新处理
+        if (!deduplicator.tryAcquire(resultId)) {
+            return;
+        }
+        try {
+            Path storedFile = Paths.get(filePath == null ? "" : filePath).toAbsolutePath().normalize();
+            Map<String, Object> ai = aiResult(trainingId, userId, username, fileName, storedFile);
+            int score = ((Number) ai.get("aiScore")).intValue();
+            mapper.updateAi(resultId, score, String.valueOf(ai.get("aiComment")));
+            cache.evictStats();          // 平均分口径变了，看板作废
 
-        // 评分完成后发布结果事件，供 Flink 做实时统计；事件流失败不影响已保存的评分
-        Map<String, Object> scored = new LinkedHashMap<>();
-        scored.put("resultId", resultId);
-        scored.put("trainingId", trainingId);
-        scored.put("userId", userId);
-        scored.put("username", username);
-        scored.put("aiScore", score);
-        scored.put("aiComment", String.valueOf(ai.get("aiComment")));
-        scored.put("scoreTime", System.currentTimeMillis());
-        scoredEventPublisher.publishScored(scored);
+            // 评分完成后发布结果事件，供 Flink 做实时统计；事件流失败不影响已保存的评分
+            Map<String, Object> scored = new LinkedHashMap<>();
+            scored.put("resultId", resultId);
+            scored.put("trainingId", trainingId);
+            scored.put("userId", userId);
+            scored.put("username", username);
+            scored.put("aiScore", score);
+            scored.put("aiComment", String.valueOf(ai.get("aiComment")));
+            scored.put("scoreTime", System.currentTimeMillis());
+            scoredEventPublisher.publishScored(scored);
+        } catch (RuntimeException e) {
+            deduplicator.release(resultId);   // 回滚占位，让重试/重投能重新处理
+            throw e;
+        }
     }
 
     /** 查询某条提交的 AI 初评状态：学生只能看自己的，教师看自己所带实训，管理员看全部 */

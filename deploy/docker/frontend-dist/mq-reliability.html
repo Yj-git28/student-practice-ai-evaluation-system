@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kafka 消息可靠性 · 可视化验收</title>
+<style>
+  :root{
+    --bg1:#0f0c29; --bg2:#302b63; --bg3:#24243e;
+    --card:rgba(255,255,255,.07); --card-bd:rgba(255,255,255,.14);
+    --txt:#eef2ff; --sub:#a9b4d0;
+    --c1:#00e5ff; --c2:#ff6b9d; --ok:#3ddc97; --warn:#ffcb6b; --ppl:#a18cff;
+    --mono:ui-monospace,SFMono-Regular,Consolas,"Courier New",monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+    background:linear-gradient(135deg,var(--bg1),var(--bg2),var(--bg3));
+    background-attachment:fixed;color:var(--txt);min-height:100vh;
+    padding:28px 20px 60px;line-height:1.6;
+  }
+  .wrap{max-width:1180px;margin:0 auto}
+  header{text-align:center;margin-bottom:26px}
+  header h1{font-size:30px;font-weight:800;letter-spacing:1px;
+    background:linear-gradient(90deg,var(--c1),var(--ppl),var(--c2));
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  header p{color:var(--sub);margin-top:8px;font-size:14px}
+  .badges{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+  .badge{font-size:12px;padding:5px 12px;border-radius:20px;
+    background:var(--card);border:1px solid var(--card-bd);color:var(--sub)}
+  .badge b{color:var(--ok)}
+  .panel{background:var(--card);border:1px solid var(--card-bd);
+    border-radius:16px;padding:20px 22px;margin-bottom:22px;
+    backdrop-filter:blur(8px);box-shadow:0 8px 32px rgba(0,0,0,.25)}
+  .panel h2{font-size:17px;display:flex;align-items:center;gap:10px;margin-bottom:6px}
+  .num{width:26px;height:26px;border-radius:8px;display:inline-flex;
+    align-items:center;justify-content:center;font-size:13px;font-weight:800;color:#0f0c29;
+    background:linear-gradient(135deg,var(--c1),#7ad7ff)}
+  .panel .desc{color:var(--sub);font-size:13px;margin:8px 0 16px}
+  .tag{display:inline-block;font-family:var(--mono);font-size:11px;
+    padding:2px 8px;border:1px solid var(--card-bd);border-radius:6px;color:var(--c1);margin-left:4px}
+  button{cursor:pointer;font-family:inherit;font-size:13px;font-weight:700;
+    border:none;border-radius:10px;padding:10px 18px;color:#08122b;
+    background:linear-gradient(135deg,var(--c1),#7ad7ff);transition:.2s}
+  button:hover{transform:translateY(-2px);box-shadow:0 6px 18px rgba(0,229,255,.35)}
+  button.alt{background:linear-gradient(135deg,var(--c2),#ffa8c8)}
+  button.warn{background:linear-gradient(135deg,var(--warn),#ffe08a)}
+  .ctrl{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+  .ctrl label{font-size:13px;color:var(--sub)}
+  input[type=number]{width:70px;padding:8px;border-radius:8px;border:1px solid var(--card-bd);
+    background:rgba(0,0,0,.25);color:var(--txt);font-family:var(--mono);text-align:center}
+
+  .arch{width:100%;height:auto;display:block;margin:4px 0 0}
+  .arch text{fill:var(--txt);font-family:"Microsoft YaHei",sans-serif;font-size:13px}
+  .arch .sm{font-size:11px;fill:var(--sub)}
+  .flow{stroke:var(--c1);stroke-width:2.5;fill:none;stroke-dasharray:7 7;animation:dash 1s linear infinite}
+  @keyframes dash{to{stroke-dashoffset:-28}}
+  .node rect{fill:rgba(255,255,255,.06);stroke:var(--card-bd);stroke-width:1.5}
+  .node.hl rect{fill:rgba(0,229,255,.18);stroke:var(--c1)}
+
+  .steps{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap;margin:6px 0 16px}
+  .step{background:rgba(255,255,255,.06);border:1px solid var(--card-bd);border-radius:12px;
+    padding:12px 14px;font-size:12px;flex:1;min-width:120px;transition:.3s;position:relative}
+  .step .st{font-family:var(--mono);font-size:11px;color:var(--sub)}
+  .step .sv{font-size:13px;font-weight:700;margin-top:4px}
+  .step.on{background:rgba(61,220,151,.16);border-color:var(--ok);transform:translateY(-3px)}
+  .step.on .sv{color:var(--ok)}
+  .step.ack{background:rgba(0,229,255,.16);border-color:var(--c1)}
+  .step.ack .sv{color:var(--c1)}
+
+  .logbox{background:rgba(0,0,0,.28);border:1px solid var(--card-bd);border-radius:10px;
+    padding:10px 12px;height:150px;overflow:auto;font-family:var(--mono);font-size:12px}
+  .logbox div{padding:2px 0;color:var(--sub);white-space:pre-wrap;word-break:break-all}
+  .logbox .ok{color:var(--ok)}.logbox .wn{color:var(--warn)}
+  .logbox .i{color:var(--c1)}.logbox .p{color:var(--ppl)}.logbox .e{color:var(--c2)}
+
+  .cmp{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .route{background:rgba(0,0,0,.22);border:1px solid var(--card-bd);border-radius:12px;padding:15px}
+  .route .rh{font-family:var(--mono);font-size:13px;font-weight:700;margin-bottom:10px;
+    display:flex;align-items:center;gap:8px}
+  .chip{font-size:10px;padding:2px 8px;border-radius:12px;color:#08122b;font-weight:800}
+  .chip.g{background:var(--ok)}.chip.y{background:var(--warn)}
+  .kv{display:flex;justify-content:space-between;font-size:12px;padding:5px 0;
+    border-bottom:1px dashed rgba(255,255,255,.08)}
+  .kv:last-child{border:none}
+  .kv span:first-child{color:var(--sub)}.kv span:last-child{font-family:var(--mono);text-align:right;max-width:62%;word-break:break-all}
+
+  .parts{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+  .part{width:86px;background:rgba(0,0,0,.25);border:1px solid var(--card-bd);border-radius:10px;
+    padding:10px;text-align:center;transition:.25s}
+  .part .pt{font-family:var(--mono);font-size:12px;font-weight:700}
+  .part .pq{font-size:11px;color:var(--sub);margin-top:4px}
+  .part.filled{border-color:var(--warn);background:rgba(255,203,107,.14)}
+  .part.consumed{border-color:var(--ok);background:rgba(61,220,151,.14)}
+  .lagbar{height:10px;border-radius:6px;background:rgba(255,255,255,.1);margin:14px 0 6px;overflow:hidden}
+  .lagbar i{display:block;height:100%;width:0;transition:width .5s ease;background:var(--warn);border-radius:6px}
+  .lagbar.down i{background:var(--ok)}
+  .lagtxt{font-size:12px;color:var(--sub);display:flex;justify-content:space-between}
+
+  pre{background:rgba(0,0,0,.32);border:1px solid var(--card-bd);border-radius:10px;
+    padding:14px;overflow:auto;font-family:var(--mono);font-size:12px;color:#d7e3ff;margin-top:10px}
+  pre .k{color:var(--c1)}pre .v{color:var(--warn)}pre .c{color:#7d8bb5}pre .g{color:var(--ok)}
+  footer{text-align:center;color:var(--sub);font-size:12px;margin-top:26px}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Kafka 消息可靠性 · 四项保证可视化验收</h1>
+    <p>大学生软件实训教学AI检查评价系统 —— 消息丢失 / 消息重复 / 消息乱序 / 消息堆积</p>
+    <div class="badges">
+      <span class="badge">broker <b>Kafka 3.7 KRaft</b></span>
+      <span class="badge">topic <b>ai-score-topic</b></span>
+      <span class="badge">消费组 <b>cg:ai</b></span>
+      <span class="badge">入口 <b>https://localhost/mq-reliability.html</b></span>
+    </div>
+  </header>
+
+  <!-- 总览 -->
+  <section class="panel">
+    <h2><span class="num">◎</span> AI 评分异步链路总览</h2>
+    <p class="desc">学生提交成果后事务提交再投递消息，消费者异步算分回写。四项可靠性保证分别作用在链路的生产、Broker、消费三个环节。</p>
+    <svg class="arch" viewBox="0 0 1040 250" xmlns="http://www.w3.org/2000/svg">
+      <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,0 L8,4 L0,8 Z" fill="#00e5ff"/></marker></defs>
+      <g class="node"><rect x="10" y="95" width="150" height="60" rx="12"/>
+        <text x="85" y="122" text-anchor="middle">提交成果</text>
+        <text x="85" y="141" text-anchor="middle" class="sm">/api/result/submit</text></g>
+      <g class="node"><rect x="212" y="95" width="150" height="60" rx="12"/>
+        <text x="287" y="122" text-anchor="middle">生产者</text>
+        <text x="287" y="141" text-anchor="middle" class="sm">key=resultId</text></g>
+      <g class="node"><rect x="414" y="95" width="180" height="60" rx="12"/>
+        <text x="504" y="122" text-anchor="middle">Kafka Broker</text>
+        <text x="504" y="141" text-anchor="middle" class="sm">acks=all · ISR · 3 分区</text></g>
+      <g class="node"><rect x="646" y="95" width="160" height="60" rx="12"/>
+        <text x="726" y="122" text-anchor="middle">消费组 cg:ai</text>
+        <text x="726" y="141" text-anchor="middle" class="sm">手动 ack · 去重</text></g>
+      <g class="node"><rect x="858" y="95" width="172" height="60" rx="12"/>
+        <text x="944" y="122" text-anchor="middle">MySQL + Flink</text>
+        <text x="944" y="141" text-anchor="middle" class="sm">回写分数 / 统计</text></g>
+      <path class="flow" d="M160 125 L206 125" marker-end="url(#ar)"/>
+      <path class="flow" d="M362 125 L408 125" marker-end="url(#ar)"/>
+      <path class="flow" d="M594 125 L640 125" marker-end="url(#ar)"/>
+      <path class="flow" d="M806 125 L852 125" marker-end="url(#ar)"/>
+      <text x="287" y="180" text-anchor="middle" class="sm" fill="#ffcb6b">① acks 确认 · ③ 分区键</text>
+      <text x="726" y="180" text-anchor="middle" class="sm" fill="#3ddc97">② 幂等去重 · ④ 堆积监控</text>
+    </svg>
+  </section>
+
+  <!-- 1 消息丢失 -->
+  <section class="panel">
+    <h2><span class="num">1</span> 消息不丢失 <span class="tag">三端确认</span></h2>
+    <p class="desc">生产端同步等待回执、Broker 端 ISR 副本落盘、消费端处理成功才提交位点，三端各把一道关。点击演示一条消息的三端确认过程。</p>
+    <div class="ctrl"><button id="lossBtn">演示三端确认</button><button id="lossFailBtn" class="warn">模拟投递失败</button></div>
+    <div class="steps">
+      <div class="step" id="l0"><div class="st">生产端</div><div class="sv">send().get(3s)</div></div>
+      <div class="step" id="l1"><div class="st">Broker 端</div><div class="sv">acks=all · ISR</div></div>
+      <div class="step" id="l2"><div class="st">消费端</div><div class="sv">手动 ack(record)</div></div>
+      <div class="step" id="l3"><div class="st">兜底</div><div class="sv">失败降级同步算分</div></div>
+    </div>
+    <div class="logbox" id="lossLog"><div>点击"演示三端确认"或"模拟投递失败"查看日志…</div></div>
+  </section>
+
+  <!-- 2 消息重复 -->
+  <section class="panel">
+    <h2><span class="num">2</span> 消息不重复 <span class="tag">幂等去重 SETNX</span></h2>
+    <p class="desc">生产者开启幂等，消费入口用 Redis <span class="tag">SETNX mq:ai:done:{resultId}</span> 占位：首次处理正常算分，重复消息直接跳过并打日志。输入同一个 resultId 连发两次即可验证。</p>
+    <div class="ctrl">
+      <label>resultId</label><input type="number" id="dupId" value="1024" min="1">
+      <button id="dupBtn">连续投递两次</button>
+      <button id="dupResetBtn" class="alt">清除去重标记</button>
+    </div>
+    <div class="cmp">
+      <div class="route">
+        <div class="rh">第 1 条消息 <span class="chip g">首次</span></div>
+        <div class="kv"><span>SETNX 占位</span><span id="dup1a">—</span></div>
+        <div class="kv"><span>算分回写</span><span id="dup1b">—</span></div>
+        <div class="kv"><span>结果</span><span id="dup1c">—</span></div>
+      </div>
+      <div class="route">
+        <div class="rh">第 2 条消息 <span class="chip y">重复</span></div>
+        <div class="kv"><span>SETNX 占位</span><span id="dup2a">—</span></div>
+        <div class="kv"><span>算分回写</span><span id="dup2b">—</span></div>
+        <div class="kv"><span>结果</span><span id="dup2c">—</span></div>
+      </div>
+    </div>
+    <div class="logbox" id="dupLog" style="margin-top:14px"><div>点击"连续投递两次"查看去重日志…</div></div>
+  </section>
+
+  <!-- 3 消息乱序 -->
+  <section class="panel">
+    <h2><span class="num">3</span> 消息不乱序 <span class="tag">分区键</span></h2>
+    <p class="desc">消息以 <span class="tag">resultId</span> 作为分区键，同一份提交始终落到同一分区，分区内位点有序、单线程顺序消费。连发多条同一 key，观察它们进入同一个分区且 offset 递增。</p>
+    <div class="ctrl"><label>resultId（分区键）</label><input type="number" id="ordId" value="2048" min="1">
+      <button id="ordBtn">连发 4 条</button><span id="ordPart" style="font-size:12px;color:var(--sub)"></span></div>
+    <div class="parts" id="ordParts">
+      <div class="part"><div class="pt">p0</div><div class="pq">空</div></div>
+      <div class="part"><div class="pt">p1</div><div class="pq">空</div></div>
+      <div class="part"><div class="pt">p2</div><div class="pq">空</div></div>
+    </div>
+    <div class="logbox" id="ordLog"><div>点击"连发 4 条"查看分区落点与 offset…</div></div>
+  </section>
+
+  <!-- 4 堆积 -->
+  <section class="panel">
+    <h2><span class="num">4</span> 消息堆积处理 <span class="tag">削峰 + 扩容 + 死信 + LAG 监控</span></h2>
+    <p class="desc">MQ 把同步算分改成异步削峰；积压时把并发度调到分区数上限扩容；坏消息重试后进死信不卡分区；LAG 定时日志实时反映积压。点击模拟"突发 20 条 → LAG 上涨 → 扩容消费 → LAG 归零"。</p>
+    <div class="ctrl"><button id="lagBtn" class="alt">模拟突发流量与扩容</button></div>
+    <div class="cmp">
+      <div class="route">
+        <div class="rh">积压监控 <span class="chip y">LAG</span></div>
+        <div class="kv"><span>堆积量 / 消费速率</span><span id="lagRate">—</span></div>
+        <div class="kv"><span>并发度 concurrency</span><span id="lagConc">1 → 3</span></div>
+        <div class="kv"><span>坏消息处理</span><span id="lagDlt">—</span></div>
+      </div>
+      <div class="route">
+        <div class="rh">治理手段</div>
+        <div class="kv"><span>削峰</span><span>提交即返回 QUEUED</span></div>
+        <div class="kv"><span>扩容</span><span>并发 ≤ 分区数(3)</span></div>
+        <div class="kv"><span>兜底</span><span>重试3次 → DLT 死信</span></div>
+      </div>
+    </div>
+    <div class="lagbar" id="lagBar"><i></i></div>
+    <div class="lagtxt"><span>积压 LAG</span><span id="lagNum">0</span></div>
+    <div class="logbox" id="lagLog" style="margin-top:12px"><div>点击"模拟突发流量与扩容"查看 LAG 监控日志…</div></div>
+  </section>
+
+  <!-- 配置举证 -->
+  <section class="panel">
+    <h2><span class="num">cfg</span> 关键配置与代码位置（答辩对照）</h2>
+    <p class="desc">四项保证均可对照下列真实配置与代码，演示页动画即按此逻辑绘制。</p>
+<pre><span class="c"># ===== application.properties：消息可靠性关键配置 =====</span>
+<span class="c"># ① 三端确认</span>
+<span class="k">spring.kafka.producer.acks</span>=<span class="v">all</span>
+<span class="k">spring.kafka.producer.retries</span>=<span class="v">3</span>
+<span class="k">spring.kafka.producer.properties.enable.idempotence</span>=<span class="v">true</span>
+<span class="k">spring.kafka.consumer.enable-auto-commit</span>=<span class="v">false</span>
+<span class="k">spring.kafka.listener.ack-mode</span>=<span class="v">record</span>
+<span class="c"># ② 幂等去重（新增）</span>
+<span class="k">app.mq.dedup.enabled</span>=<span class="v">true</span>
+<span class="k">app.mq.dedup.ttl-seconds</span>=<span class="v">86400</span>
+<span class="c"># ③ 分区键 + 消费并发</span>
+<span class="k">app.mq.kafka.partitions</span>=<span class="v">3</span>
+<span class="k">app.mq.kafka.concurrency</span>=<span class="v">1</span>
+<span class="c"># ④ 堆积监控（新增）</span>
+<span class="k">app.mq.kafka.lag-interval-ms</span>=<span class="v">15000</span>
+
+<span class="c">// ===== 代码位置 =====</span>
+<span class="g">KafkaAiScorePublisher</span>  : key=resultId，send().get() 等确认
+<span class="g">KafkaMqConfig</span>          : 建 topic + DefaultErrorHandler 重试→死信
+<span class="g">AiScoreDeduplicator</span>    : SETNX 去重，失败 release 回滚
+<span class="g">TrainingResultService</span>  : applyAiScore 入口去重 + 失败回滚
+<span class="g">KafkaLagMonitor</span>        : AdminClient 定时打印 LAG</pre>
+  </section>
+
+  <footer>Kafka 可靠性验收页 · 由 Nginx 静态直出 · 动画依据真实配置与代码逻辑绘制</footer>
+</div>
+
+<script>
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+const log = (id, text, cls='') => {
+  const box=document.getElementById(id);
+  if(box.children.length===1 && box.firstChild.tagName!=='DIV') box.innerHTML='';
+  else if(box.dataset.empty!=='0'){ box.innerHTML=''; box.dataset.empty='0'; }
+  const d=document.createElement('div'); d.className=cls; d.textContent=text;
+  box.appendChild(d); box.scrollTop=box.scrollHeight;
+};
+const step = (id, cls) => { const e=document.getElementById(id); e.classList.add('on'); if(cls)e.classList.add(cls); };
+
+/* ===== 1 三端确认 ===== */
+document.getElementById('lossBtn').onclick = async () => {
+  const L='lossLog'; document.getElementById(L).dataset.empty='0'; document.getElementById(L).innerHTML='';
+  ['l0','l1','l2','l3'].forEach(i=>document.getElementById(i).className='step');
+  log(L,'[提交] 事务提交后投递 AI 初评消息 key=1024','i'); await sleep(400);
+  step('l0'); log(L,'[生产端] send(topic,key,json).get(3000ms) 等待回执','i'); await sleep(500);
+  log(L,'[生产端] 收到 SendResult → ai-score-topic-0@128','ok'); await sleep(500);
+  step('l1','ack'); log(L,'[Broker] acks=all：ISR 副本全部落盘后返回成功','ok'); await sleep(600);
+  step('l2'); log(L,'[消费端] 处理成功 → 手动提交位点 ack-mode=record','ok'); await sleep(500);
+  step('l3','ack'); log(L,'[结果] AI 初评完成 resultId=1024，位点已提交，消息不丢失','ok');
+};
+document.getElementById('lossFailBtn').onclick = async () => {
+  const L='lossLog'; document.getElementById(L).dataset.empty='0'; document.getElementById(L).innerHTML='';
+  ['l0','l1','l2','l3'].forEach(i=>document.getElementById(i).className='step');
+  log(L,'[提交] 模拟 Kafka 不可达，投递超时…','wn'); await sleep(500);
+  step('l0'); log(L,'[生产端] send().get(3000ms) 超时抛异常','e'); await sleep(600);
+  step('l3','ack'); log(L,'[兜底] 投递失败，降级为同步算分 resultId=1024','wn'); await sleep(600);
+  log(L,'[结果] 分数已直接写入 MySQL，aiStatus=DONE，记录不会停在无分数状态','ok');
+};
+
+/* ===== 2 幂等去重 ===== */
+const dedupSeen = new Set();
+document.getElementById('dupBtn').onclick = async () => {
+  const id=document.getElementById('dupId').value||'1024';
+  const L='dupLog'; document.getElementById(L).dataset.empty='0'; document.getElementById(L).innerHTML='';
+  ['dup1a','dup1b','dup1c','dup2a','dup2b','dup2c'].forEach(i=>document.getElementById(i).textContent='—');
+  const fresh = !dedupSeen.has(id);
+  log(L,'[消息1] resultId='+id+' 到达消费入口','i'); await sleep(400);
+  if(fresh){
+    document.getElementById('dup1a').textContent='成功(首次)';
+    log(L,'[消息1] SETNX mq:ai:done:'+id+' = 1 → 占位成功','ok'); await sleep(400);
+    document.getElementById('dup1b').textContent='已执行';
+    log(L,'[消息1] 算分并回写 MySQL，发布评分事件','ok'); await sleep(400);
+    document.getElementById('dup1c').textContent='处理成功';
+    dedupSeen.add(id);
+  }
+  log(L,'[消息2] 同一 resultId='+id+' 重复到达','wn'); await sleep(500);
+  document.getElementById('dup2a').textContent= fresh?'失败(已占位)':'失败(已占位)';
+  log(L,'[消息2] SETNX 返回 0 → 重复消息已跳过(幂等去重)','wn'); await sleep(400);
+  document.getElementById('dup2b').textContent='跳过(未执行)';
+  document.getElementById('dup2c').textContent='无重复回写';
+  log(L,'[结果] 数据库只有一次评分变更，幂等去重生效','ok');
+};
+document.getElementById('dupResetBtn').onclick = () => {
+  dedupSeen.clear();
+  const L='dupLog'; log(L,'[演示] 已清除去重标记（等价于 TTL 到期 / DEL mq:ai:done:*）','p');
+};
+
+/* ===== 3 分区键顺序 ===== */
+document.getElementById('ordBtn').onclick = async () => {
+  const key=Number(document.getElementById('ordId').value)||2048;
+  const part = key % 3;
+  document.getElementById('ordPart').textContent = '→ 分区键 '+key+' % 3 = p'+part;
+  const L='ordLog'; document.getElementById(L).dataset.empty='0'; document.getElementById(L).innerHTML='';
+  const parts=document.querySelectorAll('#ordParts .part');
+  parts.forEach(p=>{p.className='part';p.querySelector('.pq').textContent='空';});
+  let offset=128;
+  for(let i=1;i<=4;i++){
+    log(L,'[发送] key='+key+' seq='+i+' → hash('+key+') % 3 = p'+part,'i'); await sleep(350);
+    parts[part].classList.add('filled');
+    parts[part].querySelector('.pq').textContent='offset '+offset;
+    log(L,'[Broker] 落入 ai-score-topic-'+part+' @offset '+offset,'p'); await sleep(350);
+    log(L,'[消费] 顺序消费 offset '+offset+'（同一分区严格有序）','ok');
+    offset++;
+  }
+  parts[part].classList.remove('filled'); parts[part].classList.add('consumed');
+  log(L,'[结果] 4 条同 key 消息全部落在 p'+part+'，offset 连续递增，消费顺序与发送一致','ok');
+};
+
+/* ===== 4 堆积处理 ===== */
+document.getElementById('lagBtn').onclick = async () => {
+  const L='lagLog'; document.getElementById(L).dataset.empty='0'; document.getElementById(L).innerHTML='';
+  const bar=document.getElementById('lagBar'); bar.classList.remove('down');
+  document.getElementById('lagConc').textContent='concurrency=1';
+  document.getElementById('lagDlt').textContent='—';
+  log(L,'[突发] batch submit 20 条，生产速率 > 消费速率','wn'); await sleep(400);
+  let lag=0;
+  for(let i=0;i<5;i++){ lag+=4; bar.querySelector('i').style.width=(lag/20*100)+'%';
+    document.getElementById('lagNum').textContent=lag;
+    log(L,'[LAG 监控] topic=ai-score-topic group=cg:ai totalLag='+lag+' detail=p0 p1 p2','wn'); await sleep(350); }
+  document.getElementById('lagRate').textContent='20 条堆积 / 消费 1 线程';
+  log(L,'[坏消息] 1 条脏消息重试3次失败 → 转投 ai-score-topic.DLT，不阻塞分区','e'); await sleep(600);
+  document.getElementById('lagDlt').textContent='1 条已转 DLT';
+  log(L,'[治理] 调大 concurrency: 1 → 3（= 分区数上限）扩容消费','i'); await sleep(500);
+  document.getElementById('lagConc').textContent='concurrency=3（已扩容）';
+  bar.classList.add('down');
+  for(let i=0;i<5;i++){ lag-=4; bar.querySelector('i').style.width=(Math.max(0,lag)/20*100)+'%';
+    document.getElementById('lagNum').textContent=Math.max(0,lag);
+    log(L,'[LAG 监控] totalLag='+Math.max(0,lag)+'（消费中…）','ok'); await sleep(350); }
+  document.getElementById('lagRate').textContent='已清空 / 3 线程';
+  log(L,'[结果] LAG 归零，堆积被消化；坏消息隔离在死信队列，主流程不受影响','ok');
+};
+</script>
+</body>
+</html>

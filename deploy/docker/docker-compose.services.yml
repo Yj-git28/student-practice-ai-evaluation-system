@@ -1,15 +1,18 @@
-# 项目依赖服务：Nginx + Kafka + Redis + ES + MySQL 一键启动
-# 用法：在本目录执行  docker compose -f docker-compose.services.yml up -d
+# 全栈一键启动：Nginx + 后端 + Kafka + Redis + MySQL + ES
+# 用法：在本目录执行  docker compose -f docker-compose.services.yml up -d --build
 #
-# 端口：
-#   Nginx   80/443（80 跳转 443 HTTPS，托管前端 dist + 反代 /api、/ws 到后端 8080）
-#   Kafka   9092  （KRaft 单节点，无需 ZooKeeper）
-#   Redis   6379  （无密码）
-#   ES      9200  （8.8.1 + smartcn，挂载本机已有数据，含 158 条文档）
-#   MySQL   3307  （容器内部 3306；宿主机 3306 被本机 MySQL 占用，故映射 3307）
+# 这是「干净环境部署」的完整编排：6 个服务全部在 Docker 容器内运行，
+# 宿主机只需 Docker Desktop，不再需要本机 JDK / Node / MySQL / Redis / ES / Kafka。
 #
-# MySQL 数据来自 deploy/docker/mysql/initdb/00-training_eval.sql（导出时间见文件末尾）。
-# 快照是导出时的共享库数据；共享库后续变更不会自动同步，需要重新导出。
+# 端口（宿主机）：
+#   Nginx   80/443（80 跳 443 HTTPS，托管前端 dist + 反代 /api、/ws 到【容器内】后端）
+#   后端    8080  （Spring Boot 容器，暴露出来便于直接调试）
+#   Kafka   9092  （KRaft 单节点；容器内用 kafka:9092，宿主机用 127.0.0.1:9092）
+#   Redis   6379
+#   ES      9200
+#   MySQL   3307  （容器内 3306；宿主机 3306 常被本机 MySQL 占用，故映射 3307）
+#
+# 数据流：浏览器 -> Nginx(443) -> backend:8080 -> mysql/redis/kafka/elasticsearch（全部走容器网络服务名）
 
 services:
   nginx:
@@ -21,27 +24,91 @@ services:
     volumes:
       # 前端构建产物（已复制到本目录，发给别人无需前端源码）
       - ./frontend-dist:/usr/share/nginx/html:ro
-      # 自定义配置
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       # HTTPS 证书（cert.pem + key.pem + mkcert-rootCA.pem）
       - ./cert:/etc/nginx/cert:ro
-    extra_hosts:
-      # 让容器能访问 Windows 宿主机上的后端 8080
-      - "host.docker.internal:host-gateway"
+    depends_on:
+      backend1:
+        condition: service_healthy
+      backend2:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # 后端实例 1：Nginx 负载均衡池成员之一（宿主机 8080 可直接访问，便于验证）
+  backend1:
+    build: ./backend
+    image: group10-backend:latest
+    container_name: group10-backend-1
+    ports:
+      - "8080:8080"
+    environment: &backend-env
+      # 激活 docker profile：禁用 local profile 里写死的 127.0.0.1 地址
+      SPRING_PROFILES_ACTIVE: docker
+      TZ: Asia/Shanghai
+      # 双实例 + ES + Kafka + IDEA 同时开时内存吃紧，单实例堆降到 512m 防 OOM(退出码137)
+      JAVA_OPTS: "-Xms256m -Xmx512m"
+      # ---- MySQL：容器网络内用服务名 mysql + 容器端口 3306 ----
+      DB_URL: "jdbc:mysql://mysql:3306/training_eval?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
+      DB_USERNAME: ${MYSQL_USER:-yujie}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-123456}
+      # ---- Redis ----
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+      # ---- Kafka：容器内用内部监听端口 9092 ----
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # ---- ES ----
+      APP_ES_URL: "http://elasticsearch:9200"
+      # ---- 消息队列：容器内用 Kafka，演示消息队列技术点 ----
+      APP_MQ_BROKER: kafka
+      # ---- AI 初评：无密钥时自动走本地模拟打分，答辩不受影响 ----
+      AI_ENABLED: "true"
+      # ---- 文件上传目录（容器内路径，挂卷持久化）----
+      APP_UPLOAD_DIR: /app/uploads
+      # ---- 实例标识：负载均衡演示时用于区分请求落到哪台后端 ----
+      APP_INSTANCE_ID: backend-1
+    volumes: &backend-volumes
+      - backend-uploads:/app/uploads
+    depends_on: &backend-depends
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    restart: unless-stopped
+
+  # 后端实例 2：与 backend1 共用同一镜像和配置，仅实例标识不同；宿主机 8081 可访问
+  backend2:
+    build: ./backend
+    image: group10-backend:latest
+    container_name: group10-backend-2
+    ports:
+      - "8081:8080"
+    environment:
+      <<: *backend-env
+      APP_INSTANCE_ID: backend-2
+    volumes: *backend-volumes
+    depends_on: *backend-depends
     restart: unless-stopped
 
   kafka:
     image: apache/kafka:3.7.0
     container_name: group10-kafka
     ports:
-      - "9092:9092"
+      # 宿主机 9092 -> 容器外部监听 19092（内部客户端仍走 kafka:9092）
+      - "9092:19092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9092
+      # 双监听：INTERNAL 供容器网络（服务名 kafka），EXTERNAL 供宿主机 127.0.0.1
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:19092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://127.0.0.1:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
@@ -107,10 +174,9 @@ services:
       discovery.type: single-node
       xpack.security.enabled: "false"
       xpack.ml.enabled: "false"
-      ES_JAVA_OPTS: "-Xms1g -Xmx1g"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
     volumes:
       # 项目内自带的 ES 数据（含 global_search_v2 索引 158 条文档）
-      # 相对路径，发给别人解压到任意目录后都能直接使用
       - ./es-data:/usr/share/elasticsearch/data
     restart: unless-stopped
     healthcheck:
@@ -123,3 +189,4 @@ volumes:
   kafka-data:
   redis-data:
   mysql-data:
+  backend-uploads:

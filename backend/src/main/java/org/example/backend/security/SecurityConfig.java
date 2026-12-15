@@ -52,7 +52,7 @@ public class SecurityConfig {
                                 "/api/auth/forgot/reset",
                                 // WebSocket 握手：鉴权在 ChatHandshakeInterceptor 内基于 query token 完成
                                 "/ws/**",
-                                "/test", "/error").permitAll()
+                                "/test", "/api/test", "/error").permitAll()
                         .anyRequest().authenticated()     // ① 兜底：必须登录
                 )
                 .exceptionHandling(ex -> ex

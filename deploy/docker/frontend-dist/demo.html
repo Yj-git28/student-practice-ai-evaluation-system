@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nginx 三大策略 · 可视化演示</title>
+<style>
+  :root{
+    --bg1:#0f0c29; --bg2:#302b63; --bg3:#24243e;
+    --card:rgba(255,255,255,.07); --card-bd:rgba(255,255,255,.14);
+    --txt:#eef2ff; --sub:#a9b4d0;
+    --c1:#00e5ff; --c2:#ff6b9d; --ok:#3ddc97; --warn:#ffcb6b;
+    --mono:ui-monospace,SFMono-Regular,Consolas,"Courier New",monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+    background:linear-gradient(135deg,var(--bg1),var(--bg2),var(--bg3));
+    background-attachment:fixed; color:var(--txt); min-height:100vh;
+    padding:28px 20px 60px; line-height:1.6;
+  }
+  .wrap{max-width:1180px;margin:0 auto}
+
+  header{text-align:center;margin-bottom:26px}
+  header h1{font-size:30px;font-weight:800;letter-spacing:1px;
+    background:linear-gradient(90deg,var(--c1),#a18cff,var(--c2));
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  header p{color:var(--sub);margin-top:8px;font-size:14px}
+  .badges{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+  .badge{font-size:12px;padding:5px 12px;border-radius:20px;
+    background:var(--card);border:1px solid var(--card-bd);color:var(--sub)}
+  .badge b{color:var(--ok)}
+
+  .panel{background:var(--card);border:1px solid var(--card-bd);
+    border-radius:16px;padding:20px 22px;margin-bottom:22px;
+    backdrop-filter:blur(8px);box-shadow:0 8px 32px rgba(0,0,0,.25)}
+
+  .panel h2{font-size:17px;display:flex;align-items:center;gap:10px;margin-bottom:6px}
+  .num{width:26px;height:26px;border-radius:8px;display:inline-flex;
+    align-items:center;justify-content:center;font-size:13px;font-weight:800;color:#0f0c29;
+    background:linear-gradient(135deg,var(--c1),#7ad7ff)}
+  .panel .desc{color:var(--sub);font-size:13px;margin:8px 0 16px}
+  .tag{display:inline-block;font-family:var(--mono);font-size:11px;
+    padding:2px 8px;border:1px solid var(--card-bd);border-radius:6px;color:var(--c1);margin-left:4px}
+
+  button{cursor:pointer;font-family:inherit;font-size:13px;font-weight:700;
+    border:none;border-radius:10px;padding:10px 18px;color:#08122b;
+    background:linear-gradient(135deg,var(--c1),#7ad7ff);transition:.2s}
+  button:hover{transform:translateY(-2px);box-shadow:0 6px 18px rgba(0,229,255,.35)}
+  button:disabled{opacity:.5;cursor:not-allowed;transform:none;box-shadow:none}
+  button.alt{background:linear-gradient(135deg,var(--c2),#ffa8c8)}
+  .ctrl{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+  .ctrl label{font-size:13px;color:var(--sub)}
+  input[type=number]{width:64px;padding:8px;border-radius:8px;border:1px solid var(--card-bd);
+    background:rgba(0,0,0,.25);color:var(--txt);font-family:var(--mono);text-align:center}
+
+  /* 架构图 */
+  .arch{width:100%;height:auto;display:block;margin:4px 0 0}
+  .arch text{fill:var(--txt);font-family:"Microsoft YaHei",sans-serif;font-size:13px}
+  .arch .sm{font-size:11px;fill:var(--sub)}
+  .flow{stroke:var(--c1);stroke-width:2.5;fill:none;
+    stroke-dasharray:7 7;animation:dash 1s linear infinite}
+  @keyframes dash{to{stroke-dashoffset:-28}}
+  .node rect{fill:rgba(255,255,255,.06);stroke:var(--card-bd);stroke-width:1.5}
+  .node.hl rect{fill:rgba(0,229,255,.18);stroke:var(--c1)}
+
+  /* 负载均衡 */
+  .bal{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:6px 0 16px}
+  .backend{background:rgba(0,0,0,.22);border:1px solid var(--card-bd);
+    border-radius:14px;padding:16px;text-align:center;position:relative;transition:.25s}
+  .backend.hit{transform:scale(1.04)}
+  .backend.b1.hit{border-color:var(--c1);box-shadow:0 0 24px rgba(0,229,255,.45)}
+  .backend.b2.hit{border-color:var(--c2);box-shadow:0 0 24px rgba(255,107,157,.45)}
+  .backend .name{font-family:var(--mono);font-size:14px;font-weight:700}
+  .backend.b1 .name{color:var(--c1)} .backend.b2 .name{color:var(--c2)}
+  .backend .cnt{font-size:40px;font-weight:800;margin:6px 0 2px}
+  .backend .pct{font-size:12px;color:var(--sub)}
+  .bar{height:6px;border-radius:4px;background:rgba(255,255,255,.1);margin-top:10px;overflow:hidden}
+  .bar i{display:block;height:100%;width:0;transition:width .4s ease;border-radius:4px}
+  .backend.b1 .bar i{background:var(--c1)} .backend.b2 .bar i{background:var(--c2)}
+  .logbox{background:rgba(0,0,0,.28);border:1px solid var(--card-bd);border-radius:10px;
+    padding:10px 12px;height:130px;overflow:auto;font-family:var(--mono);font-size:12px}
+  .logbox div{padding:2px 0;color:var(--sub)}
+  .logbox .b1{color:var(--c1)} .logbox .b2{color:var(--c2)}
+  .stat{display:flex;align-items:center;gap:14px;margin-top:14px;font-size:13px;color:var(--sub)}
+  .ring{width:54px;height:54px;border-radius:50%;
+    background:conic-gradient(var(--c1) 0deg,var(--c2) 0deg);flex:none}
+
+  /* 动静分离 / 代理 */
+  .cmp{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .route{background:rgba(0,0,0,.22);border:1px solid var(--card-bd);border-radius:12px;padding:15px}
+  .route .rh{font-family:var(--mono);font-size:13px;font-weight:700;margin-bottom:10px;
+    display:flex;align-items:center;gap:8px}
+  .chip{font-size:10px;padding:2px 8px;border-radius:12px;color:#08122b;font-weight:800}
+  .chip.static{background:var(--ok)} .chip.dyn{background:var(--warn)}
+  .kv{display:flex;justify-content:space-between;font-size:12px;padding:5px 0;
+    border-bottom:1px dashed rgba(255,255,255,.08)}
+  .kv:last-child{border:none}
+  .kv span:first-child{color:var(--sub)} .kv span:last-child{font-family:var(--mono);text-align:right;max-width:60%;word-break:break-all}
+  .out{margin-top:12px;background:rgba(0,0,0,.3);border:1px solid var(--card-bd);border-radius:10px;
+    padding:12px;font-family:var(--mono);font-size:12px;color:var(--ok);min-height:44px;word-break:break-all}
+
+  .chain{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 16px}
+  .hop{background:rgba(255,255,255,.06);border:1px solid var(--card-bd);border-radius:10px;
+    padding:10px 14px;font-size:12px;transition:.3s;text-align:center;min-width:88px}
+  .hop small{display:block;color:var(--sub);font-size:10px;margin-top:2px}
+  .hop.on{background:rgba(61,220,151,.2);border-color:var(--ok);transform:translateY(-3px)}
+  .arrow{color:var(--sub);font-size:16px}
+
+  pre{background:rgba(0,0,0,.32);border:1px solid var(--card-bd);border-radius:10px;
+    padding:14px;overflow:auto;font-family:var(--mono);font-size:12px;color:#d7e3ff;margin-top:10px}
+  pre .k{color:var(--c1)} pre .v{color:var(--warn)} pre .c{color:#7d8bb5}
+
+  footer{text-align:center;color:var(--sub);font-size:12px;margin-top:26px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>Nginx 三大策略 · 可视化演示</h1>
+    <p>大学生软件实训教学AI检查评价系统 —— Docker 干净环境容器化部署</p>
+    <div class="badges">
+      <span class="badge">服务状态 <b id="svc">检测中…</b></span>
+      <span class="badge">后端实例 <b id="nodes">2</b></span>
+      <span class="badge">入口 <b>https://localhost/demo.html</b></span>
+    </div>
+  </header>
+
+  <!-- 架构图 -->
+  <section class="panel">
+    <h2><span class="num">◎</span> 部署架构总览</h2>
+    <p class="desc">浏览器经 HTTPS 访问 Nginx，Nginx 负责静态资源直出与动态请求反代，后端池由两台实例组成。</p>
+    <svg class="arch" viewBox="0 0 1040 250" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+          <path d="M0,0 L8,4 L0,8 Z" fill="#00e5ff"/>
+        </marker>
+      </defs>
+      <g class="node">
+        <rect x="10" y="95" width="150" height="60" rx="12"/>
+        <text x="85" y="122" text-anchor="middle">浏览器</text>
+        <text x="85" y="141" text-anchor="middle" class="sm">https://localhost</text>
+      </g>
+      <g class="node">
+        <rect x="250" y="95" width="165" height="60" rx="12"/>
+        <text x="332" y="122" text-anchor="middle">Nginx</text>
+        <text x="332" y="141" text-anchor="middle" class="sm">:443  SSL</text>
+      </g>
+      <g class="node">
+        <rect x="500" y="18" width="200" height="58" rx="12"/>
+        <text x="600" y="44" text-anchor="middle">静态资源</text>
+        <text x="600" y="62" text-anchor="middle" class="sm">frontend-dist 直出</text>
+      </g>
+      <g class="node">
+        <rect x="500" y="132" width="200" height="60" rx="12"/>
+        <text x="600" y="158" text-anchor="middle">upstream backend_pool</text>
+        <text x="600" y="177" text-anchor="middle" class="sm">加权轮询</text>
+      </g>
+      <g class="node">
+        <rect x="810" y="96" width="200" height="52" rx="12"/>
+        <text x="910" y="120" text-anchor="middle" fill="#00e5ff">backend-1:8080</text>
+        <text x="910" y="137" text-anchor="middle" class="sm">weight=1</text>
+      </g>
+      <g class="node">
+        <rect x="810" y="160" width="200" height="52" rx="12"/>
+        <text x="910" y="184" text-anchor="middle" fill="#ff6b9d">backend-2:8080</text>
+        <text x="910" y="201" text-anchor="middle" class="sm">weight=1</text>
+      </g>
+      <path class="flow" d="M160 125 L244 125" marker-end="url(#ar)"/>
+      <path class="flow" d="M415 112 Q460 47 494 47" marker-end="url(#ar)"/>
+      <path class="flow" d="M415 138 Q460 162 494 162" marker-end="url(#ar)"/>
+      <path class="flow" d="M700 150 Q760 122 804 122" marker-end="url(#ar)"/>
+      <path class="flow" d="M700 172 Q760 186 804 186" marker-end="url(#ar)"/>
+    </svg>
+  </section>
+
+  <!-- 演示一：负载均衡 -->
+  <section class="panel">
+    <h2><span class="num">1</span> 负载均衡策略 <span class="tag">加权轮询 + 故障转移</span></h2>
+    <p class="desc">点击按钮连续请求 <span class="tag">/api/test</span>，观察请求如何轮流落到两台后端。配置：weight=1，max_fails=3，fail_timeout=30s。</p>
+    <div class="ctrl">
+      <label>请求次数</label><input type="number" id="lbTimes" value="10" min="2" max="30">
+      <button id="lbBtn">发起请求</button>
+      <span id="lbMsg" style="font-size:12px;color:var(--sub)"></span>
+    </div>
+    <div class="bal">
+      <div class="backend b1" id="bk1">
+        <div class="name">backend-1</div>
+        <div class="cnt" id="c1">0</div>
+        <div class="pct" id="p1">0%</div>
+        <div class="bar"><i id="bar1"></i></div>
+      </div>
+      <div class="backend b2" id="bk2">
+        <div class="name">backend-2</div>
+        <div class="cnt" id="c2">0</div>
+        <div class="pct" id="p2">0%</div>
+        <div class="bar"><i id="bar2"></i></div>
+      </div>
+    </div>
+    <div class="logbox" id="lbLog"><div>等待发起请求…</div></div>
+    <div class="stat"><span class="ring" id="ring"></span><span id="statTxt">分布比例将在演示后显示</span></div>
+  </section>
+
+  <!-- 演示二：动静分离 -->
+  <section class="panel">
+    <h2><span class="num">2</span> 动静分离策略 <span class="tag">静态直出 / 动态反代</span></h2>
+    <p class="desc">同一个 Nginx 同时处理两类请求：静态页面由本地文件系统直接返回，动态 API 转发到后端池。点击下方按钮实测两类请求的响应差异。</p>
+    <div class="ctrl"><button id="sdBtn" class="alt">检测两类请求</button></div>
+    <div class="cmp">
+      <div class="route">
+        <div class="rh"><span class="chip static">静态</span> GET /demo.html</div>
+        <div class="kv"><span>处理者</span><span>Nginx 本地文件系统</span></div>
+        <div class="kv"><span>是否经过后端</span><span id="sd1p">—</span></div>
+        <div class="kv"><span>Server 头</span><span id="sd1s">—</span></div>
+        <div class="kv"><span>Content-Type</span><span id="sd1t">—</span></div>
+        <div class="kv"><span>耗时</span><span id="sd1d">—</span></div>
+      </div>
+      <div class="route">
+        <div class="rh"><span class="chip dyn">动态</span> GET /api/test</div>
+        <div class="kv"><span>处理者</span><span>backend_pool 后端</span></div>
+        <div class="kv"><span>是否经过后端</span><span id="sd2p">—</span></div>
+        <div class="kv"><span>Server 头</span><span id="sd2s">—</span></div>
+        <div class="kv"><span>Content-Type</span><span id="sd2t">—</span></div>
+        <div class="kv"><span>耗时</span><span id="sd2d">—</span></div>
+      </div>
+    </div>
+    <div class="out" id="sdOut">点击"检测两类请求"查看真实响应头与耗时对比。</div>
+  </section>
+
+  <!-- 演示三：代理策略 -->
+  <section class="panel">
+    <h2><span class="num">3</span> 代理策略 <span class="tag">proxy_pass</span></h2>
+    <p class="desc"><span class="tag">/api/</span> 与 <span class="tag">/ws</span> 请求由 Nginx 反向代理到后端，并携带真实 IP、Host 等请求头；WebSocket 额外处理 Upgrade 握手。</p>
+    <div class="chain">
+      <div class="hop" id="h0">浏览器<small>发起 /api/test</small></div><span class="arrow">→</span>
+      <div class="hop" id="h1">Nginx<small>:443 反代</small></div><span class="arrow">→</span>
+      <div class="hop" id="h2">backend_pool<small>负载均衡</small></div><span class="arrow">→</span>
+      <div class="hop" id="h3">后端实例<small>业务处理</small></div>
+    </div>
+    <div class="ctrl"><button id="pxBtn">发起代理请求</button></div>
+    <div class="out" id="pxOut">点击按钮，观察请求链路逐级点亮并返回结果。</div>
+  </section>
+
+  <!-- 演示四：应用服务器 + 数据库服务器 -->
+  <section class="panel">
+    <h2><span class="num">4</span> 应用服务器 + 数据库服务器 <span class="tag">backend / mysql</span></h2>
+    <p class="desc">后端容器（JDK17 + fat jar）负责业务逻辑，MySQL 容器负责数据持久化。点击按钮实测两者是否连通并读取真实数据。</p>
+    <div class="ctrl"><button id="appBtn">检测应用与数据库</button></div>
+    <div class="cmp">
+      <div class="route">
+        <div class="rh">应用服务器 backend1</div>
+        <div class="kv"><span>运行实例</span><span id="apIns">—</span></div>
+        <div class="kv"><span>登录鉴权</span><span id="apLogin">—</span></div>
+        <div class="kv"><span>当前账号</span><span id="apUser">—</span></div>
+        <div class="kv"><span>权限菜单数</span><span id="apMenu">—</span></div>
+      </div>
+      <div class="route">
+        <div class="rh">数据库服务器 mysql</div>
+        <div class="kv"><span>连接状态</span><span id="dbConn">—</span></div>
+        <div class="kv"><span>用户总数</span><span id="dbUser">—</span></div>
+        <div class="kv"><span>实训总数</span><span id="dbTrain">—</span></div>
+        <div class="kv"><span>数据来源</span><span>training_eval 库</span></div>
+      </div>
+    </div>
+    <div class="out" id="appOut">点击按钮，实测后端容器读取 MySQL 数据的全过程。</div>
+  </section>
+
+  <!-- 演示五：第三方组件 -->
+  <section class="panel">
+    <h2><span class="num">5</span> 第三方组件 <span class="tag">Redis / Kafka / Elasticsearch</span></h2>
+    <p class="desc">ES 提供全文检索，Redis 承担缓存与会话控制，Kafka 承担 AI 评分异步消息队列。ES 一项为实测数据，其余为容器内已集成组件。</p>
+    <div class="ctrl"><button id="esBtn" class="alt">实测 ES 全文搜索</button></div>
+    <div class="cmp">
+      <div class="route">
+        <div class="rh">Elasticsearch <span class="chip static">已实测</span></div>
+        <div class="kv"><span>可达状态</span><span id="esReach">—</span></div>
+        <div class="kv"><span>索引 / 别名</span><span id="esIdx">—</span></div>
+        <div class="kv"><span>文档总数</span><span id="esDoc">—</span></div>
+        <div class="kv"><span>搜索"实训"命中</span><span id="esHit">—</span></div>
+      </div>
+      <div class="route">
+        <div class="rh">Redis + Kafka <span class="chip dyn">组件集成</span></div>
+        <div class="kv"><span>Redis 用途</span><span>token 黑名单 / 登录锁定</span></div>
+        <div class="kv"><span>Redis 用途</span><span>权限缓存 / 分布式锁</span></div>
+        <div class="kv"><span>Kafka 用途</span><span>AI 评分异步队列</span></div>
+        <div class="kv"><span>Kafka 端口</span><span>9092（宿主机）/ 9092（容器）</span></div>
+      </div>
+    </div>
+    <div class="out" id="esOut">点击"实测 ES 全文搜索"，查看真实索引与搜索结果。</div>
+  </section>
+
+  <!-- 演示六：初始登录配置过程 -->
+  <section class="panel">
+    <h2><span class="num">6</span> 初始登录配置过程 <span class="tag">JWT</span></h2>
+    <p class="desc">干净环境首次访问：取验证码 → 提交账号密码 → 后端查库校验 → 签发 JWT → 加载权限菜单。点击按钮逐级演示。</p>
+    <div class="chain">
+      <div class="hop" id="a0">验证码<small>/api/auth/captcha</small></div><span class="arrow">→</span>
+      <div class="hop" id="a1">提交登录<small>admin / 123456</small></div><span class="arrow">→</span>
+      <div class="hop" id="a2">查库校验<small>MySQL sys_user</small></div><span class="arrow">→</span>
+      <div class="hop" id="a3">签发 JWT<small>载入权限菜单</small></div>
+    </div>
+    <div class="ctrl"><button id="loginBtn">演示登录全过程</button></div>
+    <div class="out" id="loginOut">点击按钮，观察登录链路逐级点亮并显示真实结果。</div>
+  </section>
+
+  <!-- 配置片段 -->
+  <section class="panel">
+    <h2><span class="num"> cfg</span> 关键配置（nginx.conf）</h2>
+    <p class="desc">以上三种行为均由这份配置驱动，答辩讲解时可对照。</p>
+<pre><span class="c"># 负载均衡：加权轮询 + 故障转移</span>
+<span class="k">upstream</span> backend_pool {
+    server backend1:8080 <span class="v">weight=1</span> max_fails=3 fail_timeout=30s;
+    server backend2:8080 <span class="v">weight=1</span> max_fails=3 fail_timeout=30s;
+    keepalive 32;
+}
+<span class="c"># 动静分离：静态页面由 Nginx 直接返回</span>
+location / { root /usr/share/nginx/html; try_files $uri $uri/ /index.html; }
+<span class="c"># 代理策略：动态 API 反代到后端池</span>
+location /api/ { proxy_pass http://backend_pool; proxy_set_header X-Real-IP $remote_addr; }
+location /ws  { proxy_pass http://backend_pool; proxy_set_header Upgrade $http_upgrade; }</pre>
+  </section>
+
+  <footer>可视化演示页 · 由 Nginx 静态直出 · 数据来自真实容器请求</footer>
+</div>
+
+<script>
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+
+async function probe(){
+  try{
+    const t0=performance.now();
+    await fetch('/api/test?_='+Date.now(),{cache:'no-store'});
+    document.getElementById('svc').textContent='运行中';
+  }catch(e){ document.getElementById('svc').textContent='异常'; }
+}
+probe();
+
+/* ---- 演示一：负载均衡 ---- */
+const lbBtn=document.getElementById('lbBtn');
+lbBtn.onclick=async()=>{
+  const n=Math.max(2,Math.min(30,parseInt(document.getElementById('lbTimes').value)||10));
+  const c={1:0,2:0};
+  document.getElementById('c1').textContent='0';
+  document.getElementById('c2').textContent='0';
+  const log=document.getElementById('lbLog'); log.innerHTML='';
+  document.getElementById('ring').style.background='conic-gradient(#00e5ff 0deg,#ff6b9d 0deg)';
+  document.getElementById('statTxt').textContent='请求进行中…';
+  lbBtn.disabled=true;
+  for(let i=1;i<=n;i++){
+    let id='?';
+    try{
+      const r=await fetch('/api/test?_='+Date.now(),{cache:'no-store'});
+      const txt=await r.text();
+      const m=txt.match(/实例=(backend-\d)/);
+      if(m) id=m[1];
+    }catch(e){ id='error'; }
+    const key=id.endsWith('1')?'1':(id.endsWith('2')?'2':null);
+    if(key){ c[key]++;
+      document.getElementById('c'+key).textContent=c[key];
+      const el=document.getElementById('bk'+key);
+      el.classList.add('hit'); setTimeout(()=>el.classList.remove('hit'),260);
+    }
+    const line=document.createElement('div');
+    line.textContent='#'+i+'  →  '+id;
+    if(key) line.className=key===1?'b1':'b2';
+    log.appendChild(line); log.scrollTop=log.scrollHeight;
+    const total=c[1]+c[2]||1;
+    document.getElementById('bar1').style.width=(c[1]/n*100)+'%';
+    document.getElementById('bar2').style.width=(c[2]/n*100)+'%';
+    document.getElementById('p1').textContent=Math.round(c[1]/total*100)+'%';
+    document.getElementById('p2').textContent=Math.round(c[2]/total*100)+'%';
+    await sleep(280);
+  }
+  const deg=c[1]/(c[1]+c[2]||1)*360;
+  document.getElementById('ring').style.background=
+    'conic-gradient(#00e5ff 0deg,#00e5ff '+deg+'deg,#ff6b9d '+deg+'deg)';
+  document.getElementById('statTxt').textContent=
+    '共 '+n+' 次请求：backend-1 占 '+c[1]+' 次，backend-2 占 '+c[2]+' 次';
+  lbBtn.disabled=false;
+};
+
+/* ---- 演示二：动静分离 ---- */
+document.getElementById('sdBtn').onclick=async()=>{
+  const set=(id,v)=>document.getElementById(id).textContent=v;
+  set('sdOut','检测中…');
+  try{
+    const t0=performance.now();
+    const rs=await fetch('/demo.html?_='+Date.now(),{cache:'no-store'});
+    const ds=Math.round(performance.now()-t0);
+    set('sd1p','否'); set('sd1s',rs.headers.get('server')||'(隐藏)');
+    set('sd1t',(rs.headers.get('content-type')||'').split(';')[0]); set('sd1d',ds+' ms');
+    const t1=performance.now();
+    const rd=await fetch('/api/test?_='+Date.now(),{cache:'no-store'});
+    const dd=Math.round(performance.now()-t1);
+    const body=await rd.text();
+    set('sd2p','是'); set('sd2s',rd.headers.get('server')||'(隐藏)');
+    set('sd2t',(rd.headers.get('content-type')||'').split(';')[0]); set('sd2d',dd+' ms');
+    set('sdOut','静态资源由 Nginx 直接返回（不经后端）；动态 API 被转发到后端，返回内容：'+body);
+  }catch(e){ set('sdOut','检测失败：'+e.message); }
+};
+
+/* ---- 演示三：代理策略 ---- */
+document.getElementById('pxBtn').onclick=async()=>{
+  const hops=['h0','h1','h2','h3'];
+  hops.forEach(h=>document.getElementById(h).classList.remove('on'));
+  const out=document.getElementById('pxOut'); out.textContent='请求发起…';
+  for(let i=0;i<hops.length;i++){
+    document.getElementById(hops[i]).classList.add('on');
+    await sleep(350);
+  }
+  try{
+    const r=await fetch('/api/test?_='+Date.now(),{cache:'no-store'});
+    const body=await r.text();
+    out.textContent='HTTP '+r.status+'  ←  '+body+'   （请求经 Nginx 反代到后端池后返回）';
+  }catch(e){ out.textContent='请求失败：'+e.message; }
+};
+
+/* ---- 公共：登录取 token ---- */
+async function login(){
+  const r=await fetch('/api/auth/login',{
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({username:'admin',password:'123456'})
+  });
+  const j=await r.json();
+  return j.data && j.data.token;
+}
+function auth(token){ return {'Authorization':'Bearer '+token}; }
+
+/* ---- 演示四：应用服务器 + 数据库 ---- */
+document.getElementById('appBtn').onclick=async()=>{
+  const set=(id,v)=>document.getElementById(id).textContent=v;
+  const out=document.getElementById('appOut'); out.textContent='检测中…';
+  try{
+    set('apIns','检测中'); set('apLogin','检测中'); set('apUser','检测中'); set('apMenu','检测中');
+    set('dbConn','检测中'); set('dbUser','检测中'); set('dbTrain','检测中');
+    const inst=await (await fetch('/api/test?_='+Date.now(),{cache:'no-store'})).text();
+    set('apIns',(inst.match(/实例=(backend-\d)/)||[])[1]||'unknown');
+    const token=await login();
+    set('apLogin',token?'成功（JWT 已签发）':'失败');
+    const info=await (await fetch('/api/auth/getInfo',{headers:auth(token)})).json();
+    const d=info.data||{};
+    set('apUser',(d.user&&d.user.username)||'admin（当前登录）');
+    const menus=(d.menus||[]).reduce((s,m)=>s+1+(m.children?m.children.length:0),0);
+    set('apMenu',menus+' 项');
+    const users=await (await fetch('/api/system/users?pageNum=1&pageSize=1',{headers:auth(token)})).json();
+    set('dbUser',Array.isArray(users.data)?users.data.length+' 条（本页）':'读取成功');
+    const tr=await (await fetch('/api/training/page?pageNum=1&pageSize=1',{headers:auth(token)})).json();
+    set('dbTrain',(tr.data&&tr.data.total!=null?tr.data.total:'—')+' 条');
+    set('dbConn','正常（读到真实数据）');
+    out.textContent='应用服务器 '+((inst.match(/实例=(backend-\d)/)||[])[1]||'')+' 处理请求，JWT 鉴权通过，并从 MySQL 容器读到用户与实训数据。证明后端容器与数据库容器均正常协作。';
+  }catch(e){ out.textContent='检测失败：'+e.message; }
+};
+
+/* ---- 演示五：ES 全文搜索 ---- */
+document.getElementById('esBtn').onclick=async()=>{
+  const set=(id,v)=>document.getElementById(id).textContent=v;
+  const out=document.getElementById('esOut'); out.textContent='检测中…';
+  try{
+    set('esReach','检测中'); set('esIdx','检测中'); set('esDoc','检测中'); set('esHit','检测中');
+    const token=await login();
+    const st=await (await fetch('/api/search/es/status',{headers:auth(token)})).json();
+    const d=st.data||{};
+    set('esReach',d.reachable?'可达':'不可达');
+    set('esIdx',(d.physicalIndex||'—')+' / '+(d.alias||'—'));
+    set('esDoc',(d.docCount!=null?d.docCount:'—')+' 条');
+    const kw=encodeURIComponent('实训');
+    const rs=await (await fetch('/api/search/global?kw='+kw,{headers:auth(token)})).json();
+    set('esHit',(rs.data&&rs.data.total!=null?rs.data.total:'—')+' 条');
+    out.textContent='ES 索引 '+d.physicalIndex+' 共 '+(d.docCount||0)+' 条文档；全局搜索"实训"命中 '+(rs.data&&rs.data.total)+' 条。数据来自容器内 Elasticsearch 8.8.1 + smartcn 分词器。';
+  }catch(e){ out.textContent='检测失败：'+e.message; }
+};
+
+/* ---- 演示六：初始登录配置过程 ---- */
+document.getElementById('loginBtn').onclick=async()=>{
+  const hops=['a0','a1','a2','a3'];
+  hops.forEach(h=>document.getElementById(h).classList.remove('on'));
+  const out=document.getElementById('loginOut'); out.textContent='登录流程开始…';
+  try{
+    await fetch('/api/auth/captcha?_='+Date.now(),{cache:'no-store'});
+    document.getElementById('a0').classList.add('on'); await sleep(450);
+    out.textContent='① 验证码接口已返回（图形验证码用于登录前的人机校验）。';
+    document.getElementById('a1').classList.add('on'); await sleep(450);
+    out.textContent='② 已提交 admin / 123456 到 /api/auth/login。';
+    const token=await login();
+    document.getElementById('a2').classList.add('on'); await sleep(450);
+    out.textContent='③ 后端查询 MySQL sys_user 校验账号密码通过。';
+    document.getElementById('a3').classList.add('on');
+    if(token){
+      const info=await (await fetch('/api/auth/getInfo',{headers:auth(token)})).json();
+      const menu=(info.data&&info.data.menus)||[];
+      out.textContent='④ 登录成功！JWT 已签发（长度 '+token.length+'），并为该账号加载了 '+menu.length+' 个一级权限菜单。这就是干净环境首次登录的完整配置过程。';
+    }else{
+      out.textContent='④ 登录失败：未返回 token。';
+    }
+  }catch(e){ out.textContent='登录流程失败：'+e.message; }
+};
+</script>
+</body>
+</html>

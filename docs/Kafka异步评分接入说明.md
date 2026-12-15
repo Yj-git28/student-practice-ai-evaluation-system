@@ -112,3 +112,26 @@ Windows 注意：**不要用 `kafka-topics.bat --delete` 删主题**。Windows �
 - **监控**：消费延迟（`kafka-consumer-groups.sh --describe` 的 LAG）是首要指标，LAG 持续上涨说明消费者跟不上。
 - **不要依赖自动建 topic**：应用端 `NewTopic` 已显式声明分区与副本，与 Docker 里的 `KAFKA_AUTO_CREATE_TOPICS_ENABLE=false` 保持一致。
 - **消息保留**：默认 7 天，演示环境可调小；死信 topic 建议保留更久便于排查。
+
+## 7. 消息可靠性四项保证（验收对照）
+
+课程设计要求的四项可靠性保证，均已落到代码/配置，并配可视化验收页 `https://localhost/mq-reliability.html`。
+
+| 要求 | 机制 | 代码 / 配置位置 | 现场验证 |
+|---|---|---|---|
+| ① 消息不丢失（三端确认） | 生产端 `acks=all` + `send().get(3s)` 同步等回执；Broker 端 ISR 副本全部落盘；消费端 `ack-mode=record` 处理成功才提交；投递失败降级同步算分 | `application.properties` 98-109 行、`KafkaAiScorePublisher` | 正常提交看 `AI 初评消息已投递 ... id=ai-score-topic-0@N`；停 Kafka 提交看"降级为同步算分" |
+| ② 消息不重复（幂等去重） | 生产端幂等 producer + 消费入口 Redis `SETNX mq:ai:done:{resultId}` 占位；处理失败 `release` 回滚，避免重试被误判为重复 | `AiScoreDeduplicator`、`TrainingResultService.applyAiScore` | 同一 resultId 连发两次，日志出现一次"AI 初评完成"+一次"重复消息已跳过(幂等去重)" |
+| ③ 消息不乱序（分区键） | 以 `resultId` 作 key，同一提交固定落同一分区，分区内位点有序、单线程顺序消费 | `KafkaAiScorePublisher:54-62` | 发多条相同 key，日志 `id=ai-score-topic-0@N` 分区号一致、offset 递增 |
+| ④ 堆积处理 | 异步削峰；并发度可调到分区数上限；重试 3 次进死信不卡分区；AdminClient 定时打印 LAG | `application.properties` 95/108 行、`KafkaLagMonitor` | 批量提交看 `totalLag` 上涨，调大 `concurrency` 后回落；脏消息进 `ai-score-topic.DLT` |
+
+新增配置项：
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `app.mq.dedup.enabled` | true | 幂等去重开关，可现场关闭对比 |
+| `app.mq.dedup.ttl-seconds` | 86400 | 去重窗口（24 小时） |
+| `app.mq.kafka.lag-interval-ms` | 15000 | LAG 监控打印间隔 |
+
+**去重的关键**：处理失败必须 `release` 占位 key，否则 Kafka 重试 / Redis 重投会被误判为重复消息而丢单；Redis 不可用时降级为不去重，由"按 resultId 更新"的业务幂等兜底。
+
+**可视化验收**：`https://localhost/mq-reliability.html` 提供四项交互演示（三端确认、SETNX 去重、分区键顺序、LAG 堆积治理），可直接截图验收。
