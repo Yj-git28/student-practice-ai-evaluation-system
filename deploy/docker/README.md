@@ -5,12 +5,29 @@
 
 ## 一键启动
 
+先进到本目录：
+
 ```powershell
-cd D:\Group10SE\student-practice-ai-evaluation-system\deploy\docker
+cd <项目目录>\deploy\docker
+```
+
+### 情况 A：拿到了离线镜像包（推荐，避免联网拉镜像）
+
+先加载镜像，再启动。**一定用 `up -d`，不要加 `--build`**——本地已有镜像时 compose 直接复用；一旦加 `--build`，ES 会重新联网装 smartcn 插件，国内很可能失败。
+
+```powershell
+docker load -i <路径>\group10-all-images.tar
+docker compose -f docker-compose.services.yml up -d
+```
+
+### 情况 B：没有离线包，网络能访问国外源
+
+```powershell
 docker compose -f docker-compose.services.yml up -d --build
 ```
 
-首次会构建后端镜像、ES 镜像（装 smartcn 插件）并导入 MySQL 快照，需几分钟；之后都是秒级启动。
+首次会联网构建后端镜像、ES 镜像（装 smartcn 插件）并导入 MySQL 快照，需几分钟；ES 镜像来自 `docker.elastic.co`，国内经常拉不动，所以优先用情况 A。
+
 启动后浏览器打开：
 
 ```text
@@ -52,7 +69,7 @@ deploy/docker/
 └─ mysql/initdb/          # MySQL 初始化快照
 ```
 
-对方解压到任意目录后，在本目录执行 `docker compose -f docker-compose.services.yml up -d --build` 即可，无需后端源码、无需 JDK/Maven。
+对方解压到任意目录后，按上面"情况 A"先 `docker load -i group10-all-images.tar` 再 `docker compose -f docker-compose.services.yml up -d` 即可，无需后端源码、无需 JDK/Maven。
 
 HTTPS 安全锁：证书由 mkcert 本地 CA 签发。若希望对方浏览器也显示安全锁，把 `cert/mkcert-rootCA.pem` 导入"受信任的根证书颁发机构"。不导入也能用，只是浏览器提示不安全。
 
