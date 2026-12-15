@@ -42,11 +42,25 @@ public class EmailSender {
         this.mailSender = mailSender;
     }
 
+    /** 登录验证码邮件（保留原签名，供登录/注册流程调用） */
     public void send(String email, String code) {
+        sendMail(email, "【软件实训AI检查评价系统】登录验证码",
+                "您的验证码为：<b>" + code + "</b>，5 分钟内有效，请勿泄露。");
+    }
+
+    /**
+     * 通用邮件发送（定时任务通知双写预留通道）。
+     * 未配置 SMTP 时走 mock 落日志；配置齐全时走 JavaMailSender 真实发送。
+     * 调用方应捕获发送异常，避免邮件失败阻断站内通知主流程。
+     */
+    public void sendMail(String email, String subject, String htmlContent) {
+        if (!StringUtils.hasText(email)) {
+            return;
+        }
         if (isRealConfigured()) {
-            sendViaSmtp(email, code);
+            sendViaSmtp(email, subject, htmlContent);
         } else {
-            log.info("[EMAIL-MOCK] email={} code={}", email, code);
+            log.info("[EMAIL-MOCK] email={} subject={} content={}", email, subject, htmlContent);
         }
     }
 
@@ -57,14 +71,14 @@ public class EmailSender {
                 && StringUtils.hasText(from);
     }
 
-    private void sendViaSmtp(String email, String code) {
+    private void sendViaSmtp(String email, String subject, String htmlContent) {
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
             helper.setFrom(from);
             helper.setTo(email);
-            helper.setSubject("【软件实训AI检查评价系统】登录验证码");
-            helper.setText("您的验证码为：<b>" + code + "</b>，5 分钟内有效，请勿泄露。", true);
+            helper.setSubject(subject);
+            helper.setText(htmlContent, true);
             mailSender.send(message);
         } catch (Exception e) {
             log.error("邮件发送失败 email={}", email, e);

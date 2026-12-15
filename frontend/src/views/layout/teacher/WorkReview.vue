@@ -102,6 +102,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import request from '@/utils/request'
 import { ElMessage } from 'element-plus'
+import { track } from '@/utils/tracker'
 
 const list = ref([])
 const loading = ref(false)
@@ -200,6 +201,13 @@ async function saveReview() {
     })
     if (res.code === 200) {
       ElMessage.success('复核结果已保存')
+      // 埋点：批改行为会清除待复核积压，并计入教师端实时特征
+      track('review', {
+        page: '/work-review',
+        targetType: 'result',
+        targetId: editForm.resultId,
+        extra: 'score:' + editForm.finalScore
+      })
       dialogVisible.value = false
       loadList()
     } else {

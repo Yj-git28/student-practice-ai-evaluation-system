@@ -48,6 +48,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import request from '@/utils/request'
+import { track } from '@/utils/tracker'
 
 const router = useRouter()
 const taskList = ref([])
@@ -93,6 +94,12 @@ function handleSizeChange() {
 }
 
 function goSubmit(row) {
+  // 埋点：点开某个实训算一次 view_training，进 Redis 的实训热度窗口
+  track('view_training', {
+    page: '/training/list',
+    targetType: 'training',
+    targetId: row.trainingId
+  })
   router.push({ path: '/training/submit', query: { trainingId: row.trainingId } })
 }
 

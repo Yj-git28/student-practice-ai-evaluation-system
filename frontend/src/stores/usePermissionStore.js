@@ -13,9 +13,9 @@ const componentMap = {
   '/system/user':     () => import('@/views/layout/admin/UserManage.vue'),
   '/system/config':   () => import('@/views/layout/admin/SysConfig.vue'),
   '/system/permission': () => import('@/views/layout/admin/PermissionManage.vue'),
+  '/system/schedule':  () => import('@/views/layout/admin/ScheduleManage.vue'),
+  '/notice':           () => import('@/views/layout/NoticeList.vue'),
   '/chat':            () => import('@/views/layout/ChatRoom.vue'),
-  '/notice':          () => import('@/views/layout/NoticeList.vue'),
-  '/system/schedule': () => import('@/views/layout/admin/ScheduleManage.vue'),
   '/global-search':   () => import('@/components/GlobalSearch.vue')
 }
 
@@ -55,7 +55,9 @@ export const usePermissionStore = defineStore('permission', {
       // 递归把所有带 permPath 的节点都收进路由，避免叶子菜单掉 403
       const walk = (nodes) => {
         nodes.forEach(m => {
-          if (m.permPath) leafRoutes.push(this.toRoute(m))
+          // /screen 已经是 constantRoutes 里的全屏路由，若再作为 LayoutRoot 子路由注册会出现重复路径，
+          // 导致大屏被套进后台框架。这里只让它出现在菜单里，不生成动态路由。
+          if (m.permPath && m.permPath !== '/screen') leafRoutes.push(this.toRoute(m))
           if (m.children && m.children.length) walk(m.children)
         })
       }

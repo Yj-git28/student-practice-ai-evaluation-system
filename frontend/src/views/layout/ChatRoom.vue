@@ -71,11 +71,12 @@ const rooms = ref([])
 const currentRoom = ref(null)
 const messages = ref([])
 const input = ref('')
-const connected = ref(false)
+const connected = ref(false)// WS 当前是否已连接
 const msgScroll = ref(null)
 
-let ws = null
-let reconnectTimer = null
+let ws = null// WebSocket 实例
+let reconnectTimer = null// 断线重连定时器
+let pendingRoomId = null// 握手完成前暂存待加入的群 id
 
 async function loadRooms() {
   try {
@@ -108,48 +109,80 @@ async function loadHistory(trainingId) {
     ElMessage.error('历史消息加载失败')
   }
 }
-
+/**
+ * ① 建立（或复用）WebSocket 连接。
+ * 已处于打开/连接中就不重复创建，避免重复连接。
+ */
 function connectWs() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-    return
+    return// https 页面用 wss，http 页面用 ws；token 拼在 query 上供后端握手验签
   }
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   const url = `${proto}://${location.host}/ws/chat?token=${userStore.token}`
   ws = new WebSocket(url)
-
-  ws.onopen = () => { connected.value = true }
+  // 连接打开：标记已连接，补发握手期间没发出去的 join 帧
+  ws.onopen = () => {
+    connected.value = true
+    if (pendingRoomId != null) {
+      ws.send(JSON.stringify({ type: 'join', trainingId: pendingRoomId }))
+      pendingRoomId = null
+    }
+  }
+  // 收到后端推送：解析帧；新消息且属于当前群才追加，错误则弹提示
   ws.onmessage = (ev) => {
     let frame
     try { frame = JSON.parse(ev.data) } catch (e) { return }
     if (frame.type === 'message') {
-      if (frame.trainingId === currentRoom.value?.trainingId) {
-        messages.value.push(frame)
+      if (Number(frame.trainingId) === Number(currentRoom.value?.trainingId)) {
+        // 命中本地临时消息就替换成后端正式消息，否则追加，避免重复
+        const idx = messages.value.findIndex(m =>
+          String(m.messageId).startsWith('local-') && m.content === frame.content
+        )
+        if (idx >= 0) messages.value[idx] = frame
+        else messages.value.push(frame)
         scrollToBottom()
       }
     } else if (frame.type === 'error') {
       ElMessage.error(frame.msg || '消息发送失败')
     }
   }
+  // 连接关闭：标记断开，记下当前群，3 秒后重连并重新订阅
   ws.onclose = () => {
     connected.value = false
-    // 页面未卸载时延迟重连
+    pendingRoomId = currentRoom.value?.trainingId
     reconnectTimer = setTimeout(connectWs, 3000)
   }
+  // 出错也标记为断开
   ws.onerror = () => { connected.value = false }
 }
-
+/** ② 连接就绪后发 join 帧，订阅指定群；未连上则先缓存，onopen 后补发。 */
 function joinRoom(trainingId) {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'join', trainingId }))
+  } else {
+    pendingRoomId = trainingId
   }
 }
-
+/**
+ * ③ 发送消息：优先走 WebSocket；WS 未连上时降级调用 HTTP 接口兜底。
+ */
 async function send() {
   const content = input.value.trim()
   if (!content || !currentRoom.value) return
   const trainingId = currentRoom.value.trainingId
 
   if (ws && ws.readyState === WebSocket.OPEN) {
+    // WS 可用：先本地补一条，避免依赖广播回推；广播回来后按内容替换成正式消息
+    const localMsg = {
+      messageId: 'local-' + Date.now(),
+      trainingId,
+      senderId: userStore.userId,
+      senderName: userStore.realName || userStore.username,
+      content,
+      createTime: new Date().toLocaleString('zh-CN')
+    }
+    messages.value.push(localMsg)
+    scrollToBottom()
     ws.send(JSON.stringify({ type: 'message', trainingId, content }))
     input.value = ''
   } else {
@@ -177,7 +210,8 @@ function scrollToBottom() {
 }
 
 onMounted(loadRooms)
-
+// ④ 离开页面：清重连定时器、关闭连接。
+// 先把 onclose 置空再 close()，否则关闭动作会触发 onclose 又启动一次重连定时器。
 onUnmounted(() => {
   clearTimeout(reconnectTimer)
   if (ws) {
