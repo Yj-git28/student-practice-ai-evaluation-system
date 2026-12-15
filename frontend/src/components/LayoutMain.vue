@@ -39,7 +39,6 @@
           </el-tooltip>
         </div>
       </el-header>
-      </el-header>
       <el-main style="background:#f2f3f5;overflow:auto">
         <router-view></router-view>
       </el-main>
