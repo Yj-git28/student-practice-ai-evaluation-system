@@ -46,11 +46,9 @@ public class NoticeService {
         noticeMapper.insert(userId, noticeType, trainingId, title, content);
 
         // 2. 邮件双写（预留通道）：失败不阻断站内信
-        //    当前项目 EmailSender 只提供验证码模板的 send(email, code)，
-        //    这里把标题并入正文复用该通道；如需独立邮件模板再扩展 EmailSender。
         if (StringUtils.hasText(email)) {
             try {
-                emailSender.send(email, title + "：" + content);
+                emailSender.sendMail(email, title, content);
             } catch (Exception e) {
                 log.warn("通知邮件发送失败 userId={} type={} : {}", userId, noticeType, e.toString());
             }

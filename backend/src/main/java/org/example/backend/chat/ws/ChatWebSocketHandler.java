@@ -66,6 +66,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements ChatBr
                 bindRoom(session, trainingId);
                 sendJson(session, Map.of("type", "ack", "trainingId", trainingId));
             } else if ("message".equals(type)) {
+                // 兜底：join 丢失时，发消息即补绑定到该群，确保发言者能收到广播回推
+                bindRoom(session, trainingId);
                 String content = body.get("content") == null ? null : String.valueOf(body.get("content"));
                 Map<String, Object> payload = chatService.send(user, trainingId, content);
                 // 广播由 ChatService 回调 broadcast 统一推送，这里无需再单独回发

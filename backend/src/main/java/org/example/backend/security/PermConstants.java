@@ -50,4 +50,11 @@ public final class PermConstants {
 
     // ===== 群聊 =====
     public static final String CHAT_LIST = "chat:list";
+
+    // ===== 定时任务 =====
+    public static final String SCHEDULE_LIST  = "schedule:list";
+    public static final String SCHEDULE_EDIT  = "schedule:edit";
+
+    // ===== 站内通知 =====
+    public static final String NOTICE_LIST = "notice:list";
 }

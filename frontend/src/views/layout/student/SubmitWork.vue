@@ -41,11 +41,11 @@
             ref="uploadRef"
             :auto-upload="false"
             :show-file-list="false"
-            accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+            accept=".pdf,.doc,.docx,.pptx,.jpg,.jpeg,.png"
             :on-change="handleFileChange">
             <el-button type="primary">选择实训报告/截图文件</el-button>
           </el-upload>
-          <span class="upload-tip">支持 pdf / doc / docx / jpg / jpeg / png，单个文件不超过 20MB</span>
+          <span class="upload-tip">支持 pdf / doc / docx / pptx / jpg / jpeg / png，单个文件不超过 20MB</span>
           <div v-if="selectedFile" class="file-picked">
             已选择：{{ selectedFile.name }}（{{ formatSize(selectedFile.size) }}）
           </div>
@@ -54,8 +54,13 @@
 
       <el-form-item>
         <el-button type="success" :loading="submitting" :disabled="!trainingId" v-has-perm="'training:submit'" @click="submitWork">
-          确认提交成果
+          {{ submitting ? '上传中...' : '确认提交成果' }}
         </el-button>
+        <el-progress
+          v-if="submitting"
+          :percentage="uploadProgress"
+          :stroke-width="14"
+          style="max-width:360px;margin-top:10px"/>
       </el-form-item>
     </el-form>
 
@@ -115,9 +120,13 @@ import request from '@/utils/request'
 import { trackEvent } from '@/utils/behavior'
 import { ElMessage } from 'element-plus'
 import { track } from '@/utils/tracker'
+import CryptoJS from 'crypto-js'
 
-const ALLOW_SUFFIX = ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png']
+const ALLOW_SUFFIX = ['pdf', 'doc', 'docx', 'pptx', 'jpg', 'jpeg', 'png']
 const MAX_SIZE = 20 * 1024 * 1024
+// 分片大小 1MB；后端单片校验、乱序重组、断点续传均按序号处理
+const CHUNK_SIZE = 1024 * 1024
+const CHUNK_RETRY = 3
 
 const route = useRoute()
 const router = useRouter()
@@ -130,6 +139,7 @@ const taskInfo = ref({})
 const uploadRef = ref(null)
 const selectedFile = ref(null)
 const submitting = ref(false)
+const uploadProgress = ref(0)
 const aiResult = ref(null)
 
 const myList = ref([])
@@ -216,58 +226,146 @@ function handleFileChange(uploadFile) {
   selectedFile.value = raw
 }
 
+/** 整文件 MD5：按分片逐块更新摘要，作为秒传/去重与合并复核的指纹 */
+async function computeFileMd5(file, chunkSize) {
+  const md5 = CryptoJS.algo.MD5.create()
+  let offset = 0
+  while (offset < file.size) {
+    const blob = file.slice(offset, Math.min(file.size, offset + chunkSize))
+    const buf = await blob.arrayBuffer()
+    md5.update(CryptoJS.lib.WordArray.create(buf))
+    offset += chunkSize
+  }
+  return md5.finalize().toString()
+}
+
+/** 单片 MD5：随分片一起上报，后端落盘前重算比对，损坏则要求重传该片 */
+async function computeBlobMd5(blob) {
+  const buf = await blob.arrayBuffer()
+  return CryptoJS.MD5(CryptoJS.lib.WordArray.create(buf)).toString()
+}
+
+/** 分片上传：失败/损坏重试 CHUNK_RETRY 次，只重传当前这一片 */
+async function uploadChunkWithRetry(uploadId, index, md5, blob) {
+  let lastErr = null
+  for (let attempt = 0; attempt <= CHUNK_RETRY; attempt++) {
+    try {
+      const fd = new FormData()
+      fd.append('uploadId', uploadId)
+      fd.append('chunkIndex', index)
+      fd.append('chunkMd5', md5)
+      fd.append('file', blob, `${index}.part`)
+      const res = await request.post('/upload/chunk', fd, { timeout: 30000 })
+      if (res.code !== 200) {
+        throw new Error(res.msg || '分片上传失败')
+      }
+      return
+    } catch (e) {
+      lastErr = e
+      if (attempt < CHUNK_RETRY) {
+        await new Promise(r => setTimeout(r, 500 * (attempt + 1)))
+      }
+    }
+  }
+  throw lastErr
+}
+
 async function submitWork() {
   if (!trainingId.value) {
     ElMessage.warning('请先选择实训任务')
     return
   }
-  if (!selectedFile.value) {
+  const file = selectedFile.value
+  if (!file) {
     ElMessage.warning('请选择要提交的成果文件')
     return
   }
-  const formData = new FormData()
-  formData.append('trainingId', trainingId.value)
-  formData.append('file', selectedFile.value, selectedFile.value.name)
 
   submitting.value = true
+  uploadProgress.value = 0
   try {
-    // AI 推理耗时较长，单独放宽超时时间；FormData 交由浏览器自动补 boundary
-    const res = await request.post('/result/submit', formData, { timeout: 180000 })
-    if (res.code === 200) {
-      aiResult.value = res.data || {}
-      trackEvent('submit_work_success', {
-        trainingId: trainingId.value,
-        resultId: aiResult.value.resultId,
-        fileName: selectedFile.value?.name
-      }, {
-        eventType: 'SUBMIT',
-        targetId: String(aiResult.value.resultId || trainingId.value),
-        targetType: 'RESULT'
-      })
-      selectedFile.value = null
-      uploadRef.value?.clearFiles()
-      loadMyList()
-      // 埋点：提交行为会进实时特征（实训热度 / 每分钟提交速率）
-      track('submit', {
-        page: '/submit-work',
-        targetType: 'training',
-        targetId: trainingId.value,
-        extra: 'result:' + (aiResult.value.resultId ?? '')
-      })
-      // 异步模式：后端只回 aiStatus=QUEUED，分数由 Redis Stream 消费者后台回写，这里轮询进度
-      if (aiResult.value.aiStatus === 'QUEUED' && aiResult.value.resultId) {
-        ElMessage.success('提交成功，AI 初评已入队，后台处理中')
-        pollAiResult(aiResult.value.resultId)
-      } else {
-        ElMessage.success('提交成功，已完成 AI 初评')
-      }
-    } else {
-      ElMessage.error(res.msg || '提交失败')
+    const chunkCount = Math.ceil(file.size / CHUNK_SIZE)
+    const fileMd5 = await computeFileMd5(file, CHUNK_SIZE)
+
+    // 1. 初始化：判断秒传命中、断点续传或新建任务
+    const initRes = await request.post('/upload/init', {
+      trainingId: trainingId.value,
+      fileName: file.name,
+      fileSize: file.size,
+      fileMd5,
+      chunkSize: CHUNK_SIZE,
+      chunkCount
+    }, { timeout: 30000 })
+    if (initRes.code !== 200) {
+      ElMessage.error(initRes.msg || '初始化上传失败')
+      return
     }
+    const init = initRes.data
+
+    // 秒传：同一学生同一份文件已提交过，直接复用成果记录，不再传分片
+    if (init.uploaded) {
+      aiResult.value = { resultId: init.resultId, aiStatus: 'QUEUED', aiScore: null, aiComment: null }
+      ElMessage.success('文件此前已提交，秒传完成')
+      afterSubmit(init.resultId)
+      return
+    }
+
+    const uploadId = init.uploadId
+    const uploadedSet = new Set(init.uploadedChunks || [])
+
+    // 2. 逐片上传；断点已传片跳过，损坏/失败自动重试
+    for (let i = 0; i < chunkCount; i++) {
+      if (uploadedSet.has(i)) continue
+      const start = i * CHUNK_SIZE
+      const end = Math.min(file.size, start + CHUNK_SIZE)
+      const blob = file.slice(start, end)
+      const md5 = await computeBlobMd5(blob)
+      await uploadChunkWithRetry(uploadId, i, md5, blob)
+      uploadedSet.add(i)
+      uploadProgress.value = Math.round((uploadedSet.size / chunkCount) * 100)
+    }
+
+    // 3. 合并重组：后端校验分片齐全、整文件 MD5 复核后入库并触发 AI 初评
+    const mergeRes = await request.post('/upload/merge', { uploadId, fileMd5 }, { timeout: 60000 })
+    if (mergeRes.code !== 200) {
+      ElMessage.error(mergeRes.msg || '合并失败')
+      return
+    }
+    aiResult.value = mergeRes.data || {}
+    afterSubmit(aiResult.value.resultId)
   } catch (e) {
     // 错误提示已由 request 拦截器统一处理
   } finally {
     submitting.value = false
+  }
+}
+
+/** 提交成功后：埋点、清空选择、刷新记录，并按异步/同步链路处理 AI 初评 */
+function afterSubmit(resultId) {
+  trackEvent('submit_work_success', {
+    trainingId: trainingId.value,
+    resultId,
+    fileName: selectedFile.value?.name
+  }, {
+    eventType: 'SUBMIT',
+    targetId: String(resultId || trainingId.value),
+    targetType: 'RESULT'
+  })
+  selectedFile.value = null
+  uploadRef.value?.clearFiles()
+  loadMyList()
+  // 埋点：提交行为会进实时特征（实训热度 / 每分钟提交速率）
+  track('submit', {
+    page: '/submit-work',
+    targetType: 'training',
+    targetId: trainingId.value,
+    extra: 'result:' + (resultId ?? '')
+  })
+  if (aiResult.value.aiStatus === 'QUEUED' && resultId) {
+    ElMessage.success('提交成功，AI 初评已入队，后台处理中')
+    pollAiResult(resultId)
+  } else {
+    ElMessage.success('提交成功，已完成 AI 初评')
   }
 }
 
