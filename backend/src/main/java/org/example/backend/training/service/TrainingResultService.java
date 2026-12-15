@@ -167,6 +167,12 @@ public class TrainingResultService {
     /** 提交事务提交后再投递消息；投递失败退回同步算分，保证记录不会停在"没分数"的状态 */
     private void publishAfterCommit(Map<String, String> payload, Long trainingId, LoginUser user,
                                     String fileName, Path storedFile) {
+        publishAfterCommit(payload, trainingId, user.getUserId(), user.getUsername(), fileName, storedFile);
+    }
+
+    /** 标量版本：供普通单文件提交与分片合并复用，避免耦合 LoginUser */
+    private void publishAfterCommit(Map<String, String> payload, Long trainingId, Long userId, String username,
+                                    String fileName, Path storedFile) {
         Runnable action = () -> {
             try {
                 String recordId = publisher.publish(payload);
@@ -174,8 +180,8 @@ public class TrainingResultService {
             } catch (Exception e) {
                 log.warn("投递 AI 初评消息失败，降级为同步算分 resultId={} : {}",
                         payload.get("resultId"), e.toString());
-                applyAiScore(Long.valueOf(payload.get("resultId")), trainingId, user.getUserId(),
-                        user.getUsername(), fileName, storedFile.toAbsolutePath().toString());
+                applyAiScore(Long.valueOf(payload.get("resultId")), trainingId, userId,
+                        username, fileName, storedFile.toAbsolutePath().toString());
             }
         };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -188,6 +194,44 @@ public class TrainingResultService {
         } else {
             action.run();
         }
+    }
+
+    /**
+     * 成果入库 + AI 初评（单文件提交与分片合并共用）。
+     * 文件已落盘到 storedFile，相对路径 filePath 已确定；返回 resultId 与 AI 初评状态。
+     */
+    public Map<String, Object> saveResultAndScore(Long trainingId, Long studentId, String username,
+                                                  String fileName, String filePath, String suffix,
+                                                  Path storedFile) {
+        mapper.insert(trainingId, studentId, fileName, filePath, suffix);
+        Long resultId = mapper.lastInsertId();
+
+        // 提交数变了，看板缓存立刻作废；异步模式下分数稍后由消费者回写
+        cache.evictStats();
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("resultId", resultId);
+
+        if (mqEnabled) {
+            Map<String, String> payload = AiScoreMessage.toPayload(
+                    resultId, trainingId, studentId, username, fileName, filePath);
+            // 事务提交后才投递：避免消费者读到还没 commit 的记录
+            publishAfterCommit(payload, trainingId, studentId, username, fileName, storedFile);
+            result.put("aiStatus", "QUEUED");
+            result.put("aiScore", null);
+            result.put("aiComment", null);
+            return result;
+        }
+
+        // 同步链路（降级模式）
+        Map<String, Object> ai = aiResult(trainingId, studentId, username, fileName, storedFile);
+        int aiScore = ((Number) ai.get("aiScore")).intValue();
+        String aiComment = String.valueOf(ai.get("aiComment"));
+        mapper.updateAi(resultId, aiScore, aiComment);
+        result.put("aiStatus", "DONE");
+        result.put("aiScore", aiScore);
+        result.put("aiComment", aiComment);
+        return result;
     }
 
     /** 消费者调用：算分（命中 ai:score 缓存则复用）并回写结果表 */
