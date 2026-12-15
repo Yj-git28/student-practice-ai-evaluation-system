@@ -65,10 +65,10 @@ AiScorePublisher（接口）
 powershell -ExecutionPolicy Bypass -File deploy\kafka\start-kafka.ps1
 ```
 
-脚本默认读取 `D:\tools\kafka_2.13-4.4.0`，Kafka 装在别处时先设置 `$env:KAFKA_HOME`。手动步骤等价于：
+脚本默认读取 `D:\Group10SE\kafka_2.13-4.4.0`，Kafka 装在别处时先设置 `$env:KAFKA_HOME`。手动步骤等价于：
 
 ```powershell
-cd D:\tools\kafka_2.13-4.4.0
+cd D:\Group10SE\kafka_2.13-4.4.0
 
 # 1) 生成集群 ID
 .\bin\windows\kafka-storage.bat random-uuid

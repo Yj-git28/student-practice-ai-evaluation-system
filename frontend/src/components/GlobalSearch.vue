@@ -140,7 +140,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import request from '@/utils/request'
 
@@ -347,7 +347,7 @@ const onClickOutside = e => {
 
 onMounted(() => {
   document.addEventListener('click', onClickOutside)
-  nextTick(() => inputRef.value && inputRef.value.focus && inputRef.value.focus())
+  // 常驻顶部栏后不再自动聚焦，避免一进页面就弹出热词面板遮挡内容
 })
 onBeforeUnmount(() => document.removeEventListener('click', onClickOutside))
 </script>
@@ -355,9 +355,9 @@ onBeforeUnmount(() => document.removeEventListener('click', onClickOutside))
 <style scoped>
 .gs-wrap {
   position: relative;
-  width: 360px;
+  width: 260px;
   /* 不参与 flex 收缩：窗口变窄时否则搜索框会被压成几十像素，联想面板跟着变窄，看起来像"没有联想" */
-  flex: 0 0 360px;
+  flex: 0 0 260px;
   max-width: 92vw;
 }
 

@@ -13,7 +13,7 @@ import tools.jackson.databind.ObjectMapper;
  * Kafka 版 AI 初评消费者（app.mq.broker=kafka 时生效）。
  *
  * 与 Redis 版 AiScoreConsumer 的差别：
- *   - 不需要定时轮询、不需要消费组初始化、不需要认领超时消息，这些都由 Kafka 消费组机制负责；
+// *   - 不需要定时轮询、不需要消费组初始化、不需要认领超时消息，这些都由 Kafka 消费组机制负责；
  *   - 处理成功即自动提交位点（ack-mode=record）；抛异常交给 DefaultErrorHandler 重试，
  *     重试耗尽后由 DeadLetterPublishingRecoverer 转投 ai-score-topic.DLT。
  *
