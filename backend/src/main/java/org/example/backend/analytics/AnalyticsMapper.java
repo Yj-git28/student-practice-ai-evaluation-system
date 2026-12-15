@@ -30,22 +30,24 @@ public class AnalyticsMapper {
 
     public void insertEvent(Long userId, String roleCode, BehaviorEventDTO e, String clientId, Timestamp at) {
         jdbc.sql("""
-                INSERT INTO screen_behavior_event(user_id, role_code, event_type, page, target_type,
-                                           target_id, keyword, duration_ms, extra, client_id, created_at)
-                VALUES (:userId, :roleCode, :eventType, :page, :targetType,
-                        :targetId, :keyword, :durationMs, :extra, :clientId, :createdAt)
+                INSERT INTO sys_behavior_event(user_id, role_code, event_type, event_name, page_path,
+                                           target_type, target_id, keyword, duration_ms, target_role,
+                                           event_payload, event_time)
+                VALUES (:userId, :roleCode, :eventType, :eventName, :page,
+                        :targetType, :targetId, :keyword, :durationMs, :roleCode,
+                        :extra, :eventTime)
                 """)
                 .param("userId", userId)
                 .param("roleCode", roleCode)
-                .param("eventType", truncate(e.eventType(), 32))
-                .param("page", truncate(e.page(), 128))
+                .param("eventType", upper(e.eventType(), 32))
+                .param("eventName", truncate(e.eventType(), 64))
+                .param("page", truncate(e.page(), 255))
                 .param("targetType", truncate(e.targetType(), 32))
-                .param("targetId", e.targetId())
-                .param("keyword", truncate(e.keyword(), 128))
+                .param("targetId", e.targetId() == null ? null : String.valueOf(e.targetId()))
+                .param("keyword", truncate(e.keyword(), 64))
                 .param("durationMs", e.durationMs())
                 .param("extra", truncate(e.extra(), 512))
-                .param("clientId", truncate(clientId, 64))
-                .param("createdAt", at)
+                .param("eventTime", at)
                 .update();
     }
 
@@ -53,22 +55,40 @@ public class AnalyticsMapper {
      * 批量写入：一条 SQL 插多行。
      * 为什么必须批量：共享库是跨机器的，单条 INSERT 一次往返 300ms 左右，
      * 20 条埋点逐条写要 6 秒，前端 keepalive 早就断了；拼成一条只要一次往返。
+     *
+     * 落的是队友那张 sys_behavior_event（团队统一的行为事件表），不再单独建表：
+     *   event_type 统一大写枚举（PAGE_VIEW/SEARCH/SUBMIT/...），和他的统计口径一致；
+     *   event_name 保留我们的小写事件名，便于按业务名筛；
+     *   keyword / duration_ms / target_role 是本次为他这张表新增的三个可空列。
+     *
      * rows 里每个元素按列顺序排：userId, roleCode, eventType, page, targetType,
      * targetId, keyword, durationMs, extra, clientId, createdAt
      */
     public int insertEvents(List<Object[]> rows) {
         if (rows == null || rows.isEmpty()) return 0;
         StringBuilder sb = new StringBuilder("""
-                INSERT INTO screen_behavior_event(user_id, role_code, event_type, page, target_type,
-                                                  target_id, keyword, duration_ms, extra, client_id, created_at)
+                INSERT INTO sys_behavior_event(user_id, role_code, event_type, event_name, page_path,
+                                               target_type, target_id, keyword, duration_ms, target_role,
+                                               event_payload, event_time)
                 VALUES """);
-        List<Object> params = new ArrayList<>(rows.size() * 11);
+        List<Object> params = new ArrayList<>(rows.size() * 12);
         for (int i = 0; i < rows.size(); i++) {
             if (i > 0) sb.append(',');
-            sb.append("(?,?,?,?,?,?,?,?,?,?,?)");
+            sb.append("(?,?,?,?,?,?,?,?,?,?,?,?)");
         }
         for (Object[] r : rows) {
-            for (Object v : r) params.add(v);
+            params.add(r[0]);                                   // user_id
+            params.add(r[1]);                                   // role_code
+            params.add(upper((String) r[2], 32));                // event_type（大写枚举）
+            params.add(truncate((String) r[2], 64));             // event_name（小写业务名）
+            params.add(r[3]);                                   // page_path
+            params.add(r[4]);                                   // target_type
+            params.add(r[5] == null ? null : String.valueOf(r[5])); // target_id（目标表是 varchar）
+            params.add(r[6]);                                   // keyword
+            params.add(r[7]);                                   // duration_ms
+            params.add(r[1]);                                   // target_role
+            params.add(r[8]);                                   // event_payload（放 extra）
+            params.add(r[10]);                                  // event_time
         }
         return jdbc.sql(sb.toString()).params(params.toArray()).update();
     }
@@ -150,13 +170,13 @@ public class AnalyticsMapper {
         return spec.query().listOfRows();
     }
 
-    /** 近 N 分钟每分钟活跃人数（按 page_view 去重 userId） */
+    /** 近 N 分钟每分钟活跃人数（按 PAGE_VIEW 去重 userId） */
     public List<Map<String, Object>> activeTrend(int minutes) {
         return jdbc.sql("""
-                SELECT DATE_FORMAT(created_at, '%H:%i') AS minute, COUNT(DISTINCT user_id) AS cnt
-                FROM screen_behavior_event
-                WHERE created_at >= DATE_SUB(NOW(), INTERVAL :minutes MINUTE)
-                  AND event_type = 'page_view' AND user_id IS NOT NULL
+                SELECT DATE_FORMAT(event_time, '%H:%i') AS minute, COUNT(DISTINCT user_id) AS cnt
+                FROM sys_behavior_event
+                WHERE event_time >= DATE_SUB(NOW(), INTERVAL :minutes MINUTE)
+                  AND event_type = 'PAGE_VIEW' AND user_id IS NOT NULL
                 GROUP BY minute ORDER BY minute
                 """)
                 .param("minutes", minutes)
@@ -384,9 +404,9 @@ public class AnalyticsMapper {
 
     public List<Map<String, Object>> countsByType(int hours) {
         return jdbc.sql("""
-                SELECT event_type AS type, COUNT(1) AS cnt
-                FROM screen_behavior_event
-                WHERE created_at >= DATE_SUB(NOW(), INTERVAL :hours HOUR)
+                SELECT LOWER(event_type) AS type, COUNT(1) AS cnt
+                FROM sys_behavior_event
+                WHERE event_time >= DATE_SUB(NOW(), INTERVAL :hours HOUR)
                 GROUP BY event_type ORDER BY cnt DESC
                 """)
                 .param("hours", hours).query().listOfRows();
@@ -445,5 +465,11 @@ public class AnalyticsMapper {
     private static String truncate(String s, int max) {
         if (s == null) return null;
         return s.length() <= max ? s : s.substring(0, max);
+    }
+
+    private static String upper(String s, int max) {
+        if (s == null) return null;
+        String v = s.toUpperCase(java.util.Locale.ROOT);
+        return v.length() <= max ? v : v.substring(0, max);
     }
 }

@@ -143,7 +143,7 @@
       </main>
 
       <footer class="footer">
-        <span>数据源：screen_behavior_event（行为明细）+ Redis 滑动窗口（实时特征）</span>
+        <span>数据源：sys_behavior_event（团队统一行为表）+ Redis 滑动窗口（实时特征）</span>
         <span v-if="alerts.length" class="footer-alert">{{ alerts.join(' · ') }}</span>
         <span>连接方式：WebSocket /ws/screen · 心跳 8s · 无数据 15s 判停滞</span>
       </footer>

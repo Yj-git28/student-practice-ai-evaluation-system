@@ -13,12 +13,20 @@ import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 用户行为采集与存储（题目要求的第 2 点）。
+ * 用户行为采集（题目要求的第 2 点）+ 实时特征投喂。
  *
- * 两条链路同时走：
- *   1) 明细落 MySQL screen_behavior_event —— 可追溯、可事后分析、可导出
- *   2) 实时进 Redis 滑动窗口            —— 供大屏秒级读取
- * 任何一条失败都不影响另一条，也不影响用户的正常操作。
+ * 落库统一走队友那张 sys_behavior_event（团队唯一的行为事件表），本模块只补三列：
+ *   keyword / duration_ms / target_role —— 他的表原本压不出热词榜和停留时长。
+ *
+ * 避免口径冲突的分工：
+ *   我们的写入带本地时间（event_time = 前端毫秒时间戳转本地时区），大屏的"近 30 分钟"靠它；
+ *   队友的 utils/behavior.js 也会记一份 PAGE_VIEW（他的页面浏览 + 接口成功率审计），
+ *   但他的前端发的是 UTC ISO 串（toISOString），落库后比本地时间早 8 小时，
+ *   直接拿来算"最近 N 分钟"会整段错位，所以大屏不依赖他那份，自己照常记。
+ *   他的统计接口按 COUNT(DISTINCT user_id) 算活跃，多一份页面浏览不会让他的数字翻倍。
+ *   等他修了时间戳（或改成传本地时间），我们这份可以去掉，只留一条链路。
+ *
+ * 实时特征始终写 Redis 滑动窗口，供大屏秒级读取；Redis 失败不影响落库，反之亦然。
  *
  * 写入用批量 SQL（一次往返插多行）：共享库在另一台机器上，单条 INSERT 往返约 300ms，
  * 逐条写 20 条要 6 秒，前端 keepalive 请求早断了；批量写 20 条只花一次往返。
@@ -53,39 +61,35 @@ public class BehaviorService {
             if (valid.size() >= MAX_PER_REQUEST) break;
             long ts = e.ts() == null ? now : clampTs(e.ts(), now);
             valid.add(e);
+            // 实时窗口：所有事件都进，PAGE_VIEW 也在里面，否则在线人数会掉
+            realtime.record(user.getUserId(), user.getRoleCode(), e, ts);
+
             rows.add(new Object[]{
-                    user.getUserId(), user.getRoleCode(), trunc(e.eventType(), 32), trunc(e.page(), 128),
-                    trunc(e.targetType(), 32), e.targetId(), trunc(e.keyword(), 128), e.durationMs(),
+                    user.getUserId(), user.getRoleCode(), trunc(e.eventType(), 32), trunc(e.page(), 255),
+                    trunc(e.targetType(), 32), e.targetId(), trunc(e.keyword(), 64), e.durationMs(),
                     trunc(e.extra(), 512), trunc(req.clientId(), 64), new Timestamp(ts)
             });
         }
         if (valid.isEmpty()) return 0;
 
-        int accepted = writeRows(rows, valid, req.clientId());
+        int accepted = writeRows(rows);
         log.debug("[analytics] 行为入库 accepted={} total={}", accepted, valid.size());
         return accepted;
     }
 
     /** 先批量写；整批失败再逐条重试，避免一条脏数据把整批 20 条都丢掉 */
-    private int writeRows(List<Object[]> rows, List<BehaviorEventDTO> events, String clientId) {
+    private int writeRows(List<Object[]> rows) {
+        if (rows.isEmpty()) return 0;
         try {
-            int n = mapper.insertEvents(rows);
-            for (int i = 0; i < events.size(); i++) {
-                Object[] r = rows.get(i);
-                realtime.record((Long) r[0], (String) r[1], events.get(i), ((Timestamp) r[10]).getTime());
-            }
-            return n;
+            return mapper.insertEvents(rows);
         } catch (Exception batchEx) {
             log.debug("[analytics] 批量入库失败，转逐条重试：{}", batchEx.getMessage());
         }
 
         int accepted = 0;
-        for (int i = 0; i < events.size(); i++) {
-            BehaviorEventDTO e = events.get(i);
-            Object[] r = rows.get(i);
+        for (Object[] r : rows) {
             try {
                 mapper.insertEvents(java.util.Collections.singletonList(r));
-                realtime.record((Long) r[0], (String) r[1], e, ((Timestamp) r[10]).getTime());
                 accepted++;
             } catch (Exception ex) {
                 log.debug("[analytics] 行为事件入库失败：{}", ex.getMessage());
