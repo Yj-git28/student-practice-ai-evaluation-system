@@ -114,6 +114,7 @@ import { useRoute, useRouter } from 'vue-router'
 import request from '@/utils/request'
 import { trackEvent } from '@/utils/behavior'
 import { ElMessage } from 'element-plus'
+import { track } from '@/utils/tracker'
 
 const ALLOW_SUFFIX = ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png']
 const MAX_SIZE = 20 * 1024 * 1024
@@ -246,6 +247,13 @@ async function submitWork() {
       selectedFile.value = null
       uploadRef.value?.clearFiles()
       loadMyList()
+      // 埋点：提交行为会进实时特征（实训热度 / 每分钟提交速率）
+      track('submit', {
+        page: '/submit-work',
+        targetType: 'training',
+        targetId: trainingId.value,
+        extra: 'result:' + (aiResult.value.resultId ?? '')
+      })
       // 异步模式：后端只回 aiStatus=QUEUED，分数由 Redis Stream 消费者后台回写，这里轮询进度
       if (aiResult.value.aiStatus === 'QUEUED' && aiResult.value.resultId) {
         ElMessage.success('提交成功，AI 初评已入队，后台处理中')

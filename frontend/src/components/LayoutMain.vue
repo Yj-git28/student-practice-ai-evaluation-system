@@ -29,11 +29,16 @@
         <!-- 全局搜索：常驻顶部栏左侧 -->
         <GlobalSearch />
         <div class="header-right">
+          <!-- 数据大屏：独立窗口打开，投屏时 F11 就是纯大屏 -->
+          <el-button size="small" type="primary" plain style="margin-right:16px" @click="openScreen">
+            数据大屏
+          </el-button>
           <span>欢迎：{{ userStore.realName }} 【{{ userStore.roleName }}】（{{ userStore.email || '未绑定邮箱' }}）</span>
           <el-tooltip content="设置" placement="bottom">
             <el-icon class="setting-icon" :size="20" @click="settingsVisible = true"><Setting/></el-icon>
           </el-tooltip>
         </div>
+      </el-header>
       </el-header>
       <el-main style="background:#f2f3f5;overflow:auto">
         <router-view></router-view>
@@ -53,6 +58,7 @@ import { usePermissionStore } from '@/stores/usePermissionStore'
 import { useRouter } from 'vue-router'
 import { resetDynamicRoutes } from '@/router'
 import { ElMessage } from 'element-plus'
+import { track } from '@/utils/tracker'
 
 const userStore = useUserStore()
 const permStore = usePermissionStore()
@@ -67,6 +73,12 @@ const filterGlobalSearch = nodes => (nodes || [])
     children: n.children && n.children.length ? filterGlobalSearch(n.children) : undefined
   }))
 const menuList = computed(() => filterGlobalSearch(permStore.menus))
+
+// 大屏独立窗口：全屏路由不套后台框架，投屏时按 F11 就是纯大屏
+const openScreen = () => {
+  track('click', { page: '/layout', extra: 'open-screen' })
+  window.open('/screen', '_blank')
+}
 
 const handleLogout = async () => {
   // 先吊销服务端 token，再清本地状态和动态路由
