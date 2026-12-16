@@ -31,12 +31,13 @@ class DataScopeResolverTest {
     }
 
     @Test
-    @DisplayName("data_scope=2（本部门）→ 按本人过滤，并给出班级维度 classId")
+    @DisplayName("data_scope=2（本部门）→ 不按 userId 过滤，改为按班级维度过滤")
     void deptScopeExposesClassId() {
         LoginUser user = user(12L, DataScope.DEPT);
         user.setClassId(5L);
 
-        assertThat(resolver.forcedUserId(user)).isEqualTo(12L);
+        // DEPT 走 u.class_id 过滤，forcedUserId 必须为 null，否则会把同班同学的数据也过滤掉
+        assertThat(resolver.forcedUserId(user)).isNull();
         assertThat(resolver.forcedClassId(user)).isEqualTo(5L);
     }
 

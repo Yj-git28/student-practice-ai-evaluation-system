@@ -9,7 +9,9 @@
         </el-radio-group>
       </el-form-item>
       <el-form-item label="云端API密钥">
-        <el-input v-model="apiKey" type="password" show-password placeholder="填写大模型api key"/>
+        <el-input v-model="apiKey" type="password" show-password
+                  placeholder="填写大模型api key；已配置时显示为 sk-****abcd，不修改请保持原样"/>
+        <div class="form-tip">密钥以 AES-256-GCM 密文保存，页面和接口都只返回打码值；留空并保存表示清空。</div>
       </el-form-item>
       <el-form-item label="单文件最大上传大小(MB)">
         <el-input-number v-model="maxFileSize" :min="1" :max="200"/>
@@ -87,6 +89,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import request from '@/utils/request'
+import { encryptPayload } from '@/utils/secure'
 import { getAdminOverview, getAdminStudentSubmits, getAdminFailedApis } from '@/utils/statsApi'
 import { ElMessage } from 'element-plus'
 
@@ -140,12 +143,15 @@ async function saveConfig() {
   }
   saving.value = true
   try {
-    const res = await request.post('/system/config', {
+    // 安全验收点④：先把明文 DTO 加密成 {"data":"密文"} 信封再提交。
+    // 后端 @DecryptParams + RequestBodyAdvice 先解密、再由 @Valid 校验参数。
+    const envelope = await encryptPayload({
       modelMode: modelMode.value,
       apiKey: apiKey.value,
       maxFileSize: maxFileSize.value,
       allowSuffix: allowSuffix.value.join(',')
     })
+    const res = await request.post('/system/config', envelope)
     if (res.code === 200) {
       ElMessage.success('系统配置已保存')
     } else {
@@ -240,5 +246,12 @@ onMounted(() => {
 
 .stat-row {
   margin-bottom: 10px;
+}
+
+.form-tip {
+  color: #909399;
+  font-size: 12px;
+  line-height: 18px;
+  margin-top: 2px;
 }
 </style>

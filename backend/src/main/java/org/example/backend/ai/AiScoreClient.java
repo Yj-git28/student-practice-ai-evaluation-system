@@ -1,5 +1,6 @@
 package org.example.backend.ai;
 
+import org.example.backend.security.web.OutboundUrlGuard;
 import org.example.backend.system.service.SystemConfigService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +34,7 @@ public class AiScoreClient {
     private static final Logger log = LoggerFactory.getLogger(AiScoreClient.class);
 
     private final SystemConfigService config;
+    private final OutboundUrlGuard outboundUrlGuard;
     private final ObjectMapper json;
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10)).build();
@@ -54,18 +56,20 @@ public class AiScoreClient {
     @Value("${app.ai.max-chars:12000}")
     private int maxChars;
 
-    public AiScoreClient(SystemConfigService config, ObjectMapper json) {
+    public AiScoreClient(SystemConfigService config, ObjectMapper json, OutboundUrlGuard outboundUrlGuard) {
         this.config = config;
         this.json = json;
+        this.outboundUrlGuard = outboundUrlGuard;
     }
 
-    /** 本机是否配置了 key（不查数据库，避免每次探活都读库） */
+    /** 本机是否配置了 key（不查数据库以外的额外条件；sys_config 里的密文由 SystemConfigService 内部解密） */
     public boolean keyConfigured() {
         if (apiKey != null && !apiKey.isBlank()) {
             return true;
         }
-        Object dbKey = config.get().get("apiKey");
-        return dbKey != null && !String.valueOf(dbKey).isBlank();
+        // 注意：不能用 config.get().get("apiKey") —— 接口出参已经打码，打码值不是真密钥
+        String dbKey = config.resolveApiKey();
+        return dbKey != null && !dbKey.isBlank();
     }
 
     /** 是否具备真调模型的三个条件：开关打开 + 模式可判定 + （云端时必须）有 key */
@@ -143,8 +147,9 @@ public class AiScoreClient {
         if (apiKey != null && !apiKey.isBlank()) {
             return apiKey.trim();
         }
-        Object dbKey = config.get().get("apiKey");
-        return dbKey == null ? "" : String.valueOf(dbKey).trim();
+        // 库里存的是 AES-GCM 密文，这里取解密后的真实密钥；打码值只用于接口展示
+        String dbKey = config.resolveApiKey();
+        return dbKey == null ? "" : dbKey.trim();
     }
 
     private String chat(String prompt, int maxTokens) {
@@ -153,6 +158,10 @@ public class AiScoreClient {
         if (baseUrl == null || baseUrl.isBlank()) {
             throw new IllegalStateException("未配置 app.ai.base-url");
         }
+        // SSRF 纵深防御（验收点⑤）：真正发请求前校验出站地址，
+        // 挡住 file:///gopher:// 协议与云元数据地址；严格模式下还会拒绝解析到内网的地址。
+        // 地址来自配置而非用户输入，默认风险低，但这条校验保证配置被篡改时也能被拦下。
+        outboundUrlGuard.assertSafe(baseUrl);
 
         ObjectNode root = json.createObjectNode();
         root.put("model", model);

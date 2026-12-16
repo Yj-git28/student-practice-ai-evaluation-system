@@ -5,6 +5,7 @@ import org.example.backend.training.mapper.TrainingMapper;
 import org.example.backend.common.BizException;
 import org.example.backend.evaluation.service.EvaluationCacheService;
 import org.example.backend.security.LoginUser;
+import org.example.backend.security.web.XssSanitizer;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -124,16 +125,21 @@ public class TrainingService {
         cache.evictStats();          // 删实训连带删提交记录，看板缓存作废
     }
 
-    /** 名称必填；scope_type=2 时 scope_value 必须是有效年级；时间统一格式化 */
+    /** 名称必填；做 XSS 清洗；scope_type=2 时 scope_value 必须是有效年级；时间统一格式化 */
     private void normalize(TrainingSaveDTO dto) {
         String name = dto.getTrainingName() == null ? "" : dto.getTrainingName().trim();
         if (name.isEmpty()) {
             throw new BizException(4002, "实训名称不能为空");
         }
+        // 名称/描述会展示在列表、详情、通知邮件里，入库前剥离脚本与伪协议
+        name = XssSanitizer.clean(name);
         if (name.length() > 128) {
             throw new BizException(4002, "实训名称不能超过 128 字");
         }
         dto.setTrainingName(name);
+        if (dto.getDescription() != null) {
+            dto.setDescription(XssSanitizer.clean(dto.getDescription()));
+        }
         dto.setStartTime(normalizeTime(dto.getStartTime(), "开始时间"));
         dto.setEndTime(normalizeTime(dto.getEndTime(), "截止时间"));
 

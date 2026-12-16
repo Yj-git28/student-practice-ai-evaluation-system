@@ -1,5 +1,6 @@
 package org.example.backend.training.mapper;
 
+import org.example.backend.config.FileHashColumnSupport;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -9,6 +10,9 @@ import java.util.Optional;
 
 @Repository
 public class TrainingResultMapper {
+
+    /** 摘要列是否已经就绪（由 FileHashColumnSupport 在启动时探测/补列） */
+    private final boolean fileHashAvailable;
 
     private static final String BASE_SELECT = """
             SELECT r.result_id AS resultId, r.training_id AS trainingId,
@@ -30,8 +34,9 @@ public class TrainingResultMapper {
 
     private final JdbcClient jdbc;
 
-    public TrainingResultMapper(JdbcClient jdbc) {
+    public TrainingResultMapper(JdbcClient jdbc, FileHashColumnSupport fileHashColumnSupport) {
         this.jdbc = jdbc;
+        this.fileHashAvailable = fileHashColumnSupport.available();
     }
 
     public List<Map<String, Object>> page(Long teacherId, Long studentId, Long classId, int page, int size) {
@@ -93,7 +98,27 @@ public class TrainingResultMapper {
                 .optional();
     }
 
-    public void insert(Long trainingId, Long studentId, String fileName, String filePath, String fileType) {
+    /**
+     * 落库一条提交记录。fileSha256 是上传时的文件摘要：有摘要列就一起写，
+     * 没有（老库/无 DDL 权限）就退回不带摘要的写法，绝不让安全能力挡住主流程。
+     */
+    public void insert(Long trainingId, Long studentId, String fileName, String filePath,
+                       String fileType, String fileSha256) {
+        if (fileHashAvailable && fileSha256 != null && !fileSha256.isBlank()) {
+            jdbc.sql("""
+                    INSERT INTO train_result(training_id, student_id, file_name, file_path, file_type,
+                                             file_sha256, parse_status)
+                    VALUES (:trainingId, :studentId, :fileName, :filePath, :fileType, :fileSha256, 1)
+                    """)
+                    .param("trainingId", trainingId)
+                    .param("studentId", studentId)
+                    .param("fileName", fileName)
+                    .param("filePath", filePath)
+                    .param("fileType", fileType)
+                    .param("fileSha256", fileSha256)
+                    .update();
+            return;
+        }
         jdbc.sql("""
                 INSERT INTO train_result(training_id, student_id, file_name, file_path, file_type, parse_status)
                 VALUES (:trainingId, :studentId, :fileName, :filePath, :fileType, 1)
@@ -104,6 +129,22 @@ public class TrainingResultMapper {
                 .param("filePath", filePath)
                 .param("fileType", fileType)
                 .update();
+    }
+
+    /** 下载用：文件路径 + 摘要 + 归属信息（做越权判断和完整性校验） */
+    public List<Map<String, Object>> selectFileRow(Long resultId) {
+        String hashColumn = fileHashAvailable ? "r.file_sha256" : "NULL";
+        return jdbc.sql("""
+                SELECT r.result_id AS resultId, r.file_name AS fileName, r.file_path AS filePath,
+                       r.file_type AS fileType, %s AS fileSha256,
+                       r.student_id AS studentId, t.teacher_id AS teacherId
+                FROM train_result r
+                INNER JOIN training t ON t.training_id = r.training_id
+                WHERE r.result_id = :rid
+                """.formatted(hashColumn))
+                .param("rid", resultId)
+                .query()
+                .listOfRows();
     }
 
     /** 与 insert 同一事务内执行，取本次自增主键 */

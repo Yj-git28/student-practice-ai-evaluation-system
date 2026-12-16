@@ -19,6 +19,10 @@ import org.example.backend.mq.AiScoreMessage;
 import org.example.backend.mq.AiScorePublisher;
 import org.example.backend.mq.ScoredEventPublisher;
 import org.example.backend.security.LoginUser;
+import org.example.backend.security.crypto.Digests;
+import org.example.backend.security.upload.FileSecurityValidator;
+import org.example.backend.security.web.XssSanitizer;
+import org.example.backend.storage.FileStorage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -61,6 +65,10 @@ public class TrainingResultService {
     private final AiScorePublisher publisher;
     private final ScoredEventPublisher scoredEventPublisher;
     private final AiScoreDeduplicator deduplicator;
+    /** 文件存储抽象：local 走磁盘，cos 走对象存储；下载时按入库的 key 取回 */
+    private final FileStorage fileStorage;
+    /** 上传文件安全校验：文件名净化 + 后缀白名单 + 大小 + 文件头魔数 */
+    private final FileSecurityValidator fileSecurityValidator;
 
     /** 上传根目录，可用 app.upload.dir 覆盖；默认项目目录下 uploads */
     @Value("${app.upload.dir:uploads}")
@@ -73,7 +81,8 @@ public class TrainingResultService {
     public TrainingResultService(TrainingResultMapper mapper, DataScopeResolver dataScopeResolver,
                                  EvaluationCacheService cache, AiScoreClient aiClient,
                                  AiScorePublisher publisher, ScoredEventPublisher scoredEventPublisher,
-                                 AiScoreDeduplicator deduplicator) {
+                                 AiScoreDeduplicator deduplicator,
+                                 FileStorage fileStorage, FileSecurityValidator fileSecurityValidator) {
         this.mapper = mapper;
         this.dataScopeResolver = dataScopeResolver;
         this.cache = cache;
@@ -81,6 +90,8 @@ public class TrainingResultService {
         this.publisher = publisher;
         this.scoredEventPublisher = scoredEventPublisher;
         this.deduplicator = deduplicator;
+        this.fileStorage = fileStorage;
+        this.fileSecurityValidator = fileSecurityValidator;
     }
 
     public Map<String, Object> page(LoginUser user, int page, int size) {
@@ -101,31 +112,34 @@ public class TrainingResultService {
         return result;
     }
 
-    /** 学生提交成果：落盘 + 入库 + 模拟 AI 初评 */
+    /**
+     * 学生提交成果：安全校验 → 落盘 → 入库（带 SHA-256）→ 投递 AI 初评。
+     *
+     * 安全校验顺序（任何一步失败都不会落盘）：
+     *   文件名净化 → 扩展名白名单 → 大小上限 → 文件头魔数 → 落盘（UUID 重命名）→ 计算摘要入库。
+     */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> submit(Long trainingId, MultipartFile file, LoginUser user) {
         Integer status = trainingId == null ? null : mapper.trainingStatus(trainingId).orElse(null);
         if (status == null || status != 1) {
             throw new BizException(4001, "实训不存在或未发布");
         }
-        if (file == null || file.isEmpty()) {
-            throw new BizException(4001, "请选择要提交的文件");
-        }
 
-        String fileName = originalName(file.getOriginalFilename());
-        String suffix = suffixOf(fileName);
-        if (!ALLOWED_SUFFIX.contains(suffix)) {
-            throw new BizException(4002, "仅支持 pdf/doc/docx/pptx/jpg/jpeg/png 格式");
-        }
-        if (file.getSize() > MAX_FILE_SIZE) {
-            throw new BizException(4002, "文件大小不能超过 20MB");
-        }
+        // ① 文件安全校验：伪造扩展名（如 jpg 里其实是 HTML/脚本）在这一步就会被拒绝
+        FileSecurityValidator.CheckedFile checked =
+                fileSecurityValidator.check(file, ALLOWED_SUFFIX, MAX_FILE_SIZE);
+        String fileName = checked.fileName();
+        String suffix = checked.suffix();
 
         String month = YearMonth.now().format(MONTH);
         String storedName = UUID.randomUUID().toString().replace("-", "") + "." + suffix;
         // 必须用绝对路径：MultipartFile.transferTo 对相对路径会按 Servlet 容器临时目录解析
         Path dir = Paths.get(uploadDir, month).toAbsolutePath().normalize();
-        Path target = dir.resolve(storedName);
+        Path target = dir.resolve(storedName).normalize();
+        // 二次防御：解析后的路径必须仍在 uploadDir 之下，杜绝 ../ 穿越
+        if (!target.startsWith(dir)) {
+            throw new BizException(4002, "非法的文件存储路径");
+        }
         try {
             Files.createDirectories(dir);
             try (InputStream in = file.getInputStream()) {
@@ -136,8 +150,10 @@ public class TrainingResultService {
         }
         // 相对路径入库，避免换机器后绝对路径失效
         String filePath = "uploads/" + month + "/" + storedName;
+        // ② 完整性摘要：上传时算一次入库，下载时再算一次比对，可发现文件被替换/损坏
+        String fileSha256 = fileDigest(target);
 
-        mapper.insert(trainingId, user.getUserId(), fileName, filePath, suffix);
+        mapper.insert(trainingId, user.getUserId(), fileName, filePath, suffix, fileSha256);
         Long resultId = mapper.lastInsertId();
 
         // 提交数变了，看板缓存立刻作废；异步模式下分数稍后由消费者回写
@@ -207,7 +223,8 @@ public class TrainingResultService {
     public Map<String, Object> saveResultAndScore(Long trainingId, Long studentId, String username,
                                                   String fileName, String filePath, String suffix,
                                                   Path storedFile) {
-        mapper.insert(trainingId, studentId, fileName, filePath, suffix);
+        // 分片合并路径同样要记完整性摘要：下载时会用它比对，避免"绕过普通提交就不校验"
+        mapper.insert(trainingId, studentId, fileName, filePath, suffix, fileDigest(storedFile));
         Long resultId = mapper.lastInsertId();
 
         // 提交数变了，看板缓存立刻作废；异步模式下分数稍后由消费者回写
@@ -309,6 +326,96 @@ public class TrainingResultService {
         }
     }
 
+    /**
+     * 下载成果文件（安全验收点③/⑤：越权 + 文件安全）。
+     *
+     * 三层校验：
+     *   1. 归属校验：学生只能下自己的，教师只能下自己实训下的，管理员不限；越权统一返回"不存在或无权下载"，不泄露资源是否存在；
+     *   2. 完整性校验：入库时记了 SHA-256，这里重算比对，被替换/损坏的文件不会发给用户；
+     *   3. 响应头安全：文件名净化后放进 Content-Disposition，配 nosniff，避免浏览器按 HTML 解析。
+     */
+    public StoredFile download(Long resultId, LoginUser user) {
+        if (resultId == null) {
+            throw new BizException(4041, "提交记录不存在或无权下载");
+        }
+        List<Map<String, Object>> rows = mapper.selectFileRow(resultId);
+        if (rows.isEmpty()) {
+            throw new BizException(4041, "提交记录不存在或无权下载");
+        }
+        Map<String, Object> row = rows.get(0);
+        if (!canView(row, user)) {
+            throw new BizException(4041, "提交记录不存在或无权下载");
+        }
+
+        String filePath = row.get("filePath") == null ? "" : String.valueOf(row.get("filePath"));
+        if (filePath.isBlank()) {
+            throw new BizException(4041, "该提交没有可下载的文件");
+        }
+
+        byte[] content = readAllBytes(filePath);
+        if (content == null) {
+            throw new BizException(4041, "文件已丢失，请联系管理员");
+        }
+
+        Object storedHash = row.get("fileSha256");
+        if (storedHash != null && !String.valueOf(storedHash).isBlank()) {
+            String actual = Digests.sha256Hex(content);
+            if (!actual.equalsIgnoreCase(String.valueOf(storedHash))) {
+                log.error("文件完整性校验失败 resultId={} path={} 期望={} 实际={}",
+                        resultId, filePath, storedHash, actual);
+                throw new BizException(500, "文件完整性校验失败，已拒绝下载（文件可能被篡改或损坏）");
+            }
+        }
+
+        String fileName = FileSecurityValidator.sanitizeFileName(String.valueOf(row.get("fileName")));
+        String suffix = FileSecurityValidator.suffixOf(fileName);
+        return new StoredFile(fileName, contentTypeOf(suffix), content);
+    }
+
+    /** 读取文件：先按存储抽象取（兼容 local 与 cos），失败再按本地路径兜底 */
+    private byte[] readAllBytes(String filePath) {
+        try (InputStream in = fileStorage.open(filePath)) {
+            return in.readAllBytes();
+        } catch (Exception e) {
+            log.warn("通过存储抽象读取文件失败 path={} : {}", filePath, e.toString());
+        }
+        try {
+            Path path = Paths.get(filePath).toAbsolutePath().normalize();
+            if (Files.isRegularFile(path)) {
+                return Files.readAllBytes(path);
+            }
+        } catch (Exception e) {
+            log.warn("按本地路径读取文件失败 path={} : {}", filePath, e.toString());
+        }
+        return null;
+    }
+
+    /** 归属判定：与 AI 进度接口保持同一套规则 */
+    private boolean canView(Map<String, Object> row, LoginUser user) {
+        Long studentId = toLong(row.get("studentId"));
+        Long teacherId = toLong(row.get("teacherId"));
+        String role = user.getRoleCode();
+        return "ADMIN".equals(role)
+                || ("TEACHER".equals(role) && teacherId != null && teacherId.equals(user.getUserId()))
+                || ("STUDENT".equals(role) && studentId != null && studentId.equals(user.getUserId()));
+    }
+
+    private String contentTypeOf(String suffix) {
+        return switch (suffix) {
+            case "pdf" -> "application/pdf";
+            case "doc" -> "application/msword";
+            case "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            case "jpg", "jpeg" -> "image/jpeg";
+            case "png" -> "image/png";
+            default -> "application/octet-stream";
+        };
+    }
+
+    /** 下载内容载体：文件名、MIME、字节内容 */
+    public record StoredFile(String fileName, String contentType, byte[] content) {
+    }
+
     /** 教师人工复核：仅该实训所属教师或管理员 */
     public void review(Long resultId, ResultReviewDTO dto, LoginUser user) {
         Integer finalScore = dto == null ? null : dto.getFinalScore();
@@ -320,7 +427,9 @@ public class TrainingResultService {
         if (!"ADMIN".equals(user.getRoleCode()) && !teacherId.equals(user.getUserId())) {
             throw new BizException(4031, "提交记录不存在或无权操作");
         }
-        mapper.updateReview(resultId, finalScore, dto.getTeacherComment(), user.getUserId());
+        // 评语会展示给学生，属于"一方写入、多方读取"的字段，入库前做 XSS 清洗
+        String teacherComment = XssSanitizer.clean(dto.getTeacherComment());
+        mapper.updateReview(resultId, finalScore, teacherComment, user.getUserId());
         cache.evictStats();          // 平均分口径含 final_score，复核后看板作废
     }
 
@@ -420,10 +529,17 @@ public class TrainingResultService {
         }
     }
 
-    private String originalName(String name) {
-        String text = name == null ? "" : name.replace('\\', '/');
-        text = text.substring(text.lastIndexOf('/') + 1).trim();
-        return text.isEmpty() ? "未命名文件" : text;
+    /**
+     * 落库用的完整性摘要：只接受真正的 64 位十六进制 SHA-256。
+     * sha256() 在文件读不了时会退回 "fallback-..."（那是给判重缓存用的），
+     * 这种值不能当成完整性凭据写进库，否则下载时必然误判"文件被篡改"。
+     */
+    private String fileDigest(Path file) {
+        if (file == null) {
+            return null;
+        }
+        String digest = sha256(file);
+        return digest != null && digest.length() == 64 ? digest : null;
     }
 
     private String suffixOf(String fileName) {

@@ -9,7 +9,9 @@
 # 容器首次启动会自动导入共享库快照，无需手工建表；正式部署前请修改演示密码。
 spring.datasource.url=jdbc:mysql://127.0.0.1:3307/training_eval?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
 spring.datasource.username=yujie
-spring.datasource.password=123456
+# 敏感配置加密（验收点①）：ENC(...) 是"123456"的演示密文，启动时透明解密；
+# 正式部署请用 --tool:encrypt 生成自己的密文，或用标准环境变量 SPRING_DATASOURCE_PASSWORD 覆盖。
+spring.datasource.password=ENC(OtpXsaNpGeI5xVA/CEqj67I5meD/AeLbSyLSpA3lt2mzXw==)
 
 # ===== Redis（需支持 Stream：Redis 5+，推荐 7）=====
 spring.data.redis.host=127.0.0.1
@@ -18,7 +20,9 @@ spring.data.redis.password=
 
 # ===== JWT =====
 # HS256 要求密钥长度 >= 32 字节；上线前务必换成随机长串，不要沿用这里的占位值
-app.jwt.secret=请替换为至少32位的随机字符串_例如abcdefghijklmnopqrstuvwxyz1234567890
+# 敏感配置加密（验收点①）：下面 ENC(...) 是演示密钥的密文，启动时透明解密。
+# 正式部署请用 --tool:encrypt 重新生成，或用标准环境变量 APP_JWT_SECRET 覆盖；切勿沿用演示值。
+app.jwt.secret=ENC(ch8t9e3y4MWAaw63lFwJ60peBMZG1DMzoKZgdgtUWuAM4J5ANgbmSRsKG6PVG/Cme71EadROhGUsmpJJD95kkQATGcAisEmuLQ==)
 app.jwt.expire-seconds=28800
 
 # ===== 邮件验证码 =====
@@ -39,9 +43,29 @@ app.mq.enabled=true
 
 # ===== 大模型初评（可选）=====
 # 不填 key → 提交时自动降级为本地模拟打分，不影响流程
-# 也可由管理员在"系统配置"页填一次，全组共用同一个 key
+# 也可由管理员在"系统配置"页填一次，全组共用同一个 key（该值会以 AES-GCM 密文落库）
 app.ai.enabled=true
 app.ai.mode=cloud
 app.ai.api-key=请填写 DeepSeek 的 sk- 密钥（留空则降级）
 app.ai.model=deepseek-chat
 app.ai.base-url=https://api.deepseek.com/v1
+
+# ===== 敏感配置加密（安全验收点①）=====
+# 1) 先准备密钥（二选一，放环境变量，不要提交进仓库）：
+#      setx APP_CRYPTO_PASSPHRASE "自己的一串长口令"       ← 演示最省事
+#      java -jar backend.jar --tool:genkey                  ← 生成 Base64 密钥给 APP_CRYPTO_KEY
+# 2) 生成密文：
+#      java -jar backend.jar --tool:encrypt=你的数据库密码
+#    输出形如 ENC(xxxxxxxx)，把它覆盖到对应配置项后面即可，例如：
+#      spring.datasource.password=ENC(xxxxxxxx)
+# 3) 本项目所有 ${ENV:默认值} 的写法都仍然有效；ENC(...) 优先级更高，两者可以共存。
+# 注意：换了密钥就要重新生成所有 ENC(...)，否则启动会因"解密失败"直接报错（这是刻意设计的 fail-fast）。
+
+# ===== Web 安全（安全验收点⑤）=====
+# CORS 白名单：逗号分隔，不要写 *
+#app.cors.allowed-origins=http://localhost:5173,http://127.0.0.1:5173
+# 出站地址（SSRF）严格模式：打开后禁止大模型/ES 地址指向内网与回环，私有化部署请同时配 allowed-hosts
+#app.security.ssrf.block-private-network=false
+#app.security.ssrf.allowed-hosts=127.0.0.1,192.168.1.10
+# 上传文件是否强制校验文件头魔数（建议 true）
+#app.security.upload.enforce-magic=true

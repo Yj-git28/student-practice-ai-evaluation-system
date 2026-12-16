@@ -3,6 +3,7 @@ package org.example.backend.chat.service;
 import org.example.backend.chat.mapper.ChatMapper;
 import org.example.backend.common.BizException;
 import org.example.backend.security.LoginUser;
+import org.example.backend.security.web.XssSanitizer;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -59,10 +60,11 @@ public class ChatService {
         return rows;
     }
 
-    /** 发消息：校验群成员身份 → 落库 → 广播给在线成员，返回消息体 */
+    /** 发消息：校验群成员身份 → XSS 清洗 → 落库 → 广播给在线成员，返回消息体 */
     public Map<String, Object> send(LoginUser user, Long trainingId, String content) {
         canAccess(user, trainingId);
-        String text = content == null ? "" : content.trim();
+        // 群聊是"所有人可见"的存储型 XSS 高发点：先剥离脚本/事件属性/伪协议，再入库
+        String text = XssSanitizer.clean(content == null ? "" : content.trim());
         if (text.isEmpty()) {
             throw new BizException(4002, "消息内容不能为空");
         }

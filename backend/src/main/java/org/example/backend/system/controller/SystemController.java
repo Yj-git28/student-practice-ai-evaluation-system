@@ -7,6 +7,8 @@ import org.example.backend.system.dto.ClassSaveDTO;
 import org.example.backend.system.dto.SystemConfigDTO;
 import org.example.backend.system.dto.UserSaveDTO;
 import org.example.backend.system.log.SysLog;
+import org.example.backend.security.crypto.DecryptParams;
+import jakarta.validation.Valid;
 import org.example.backend.system.mapper.ClassMapper;
 import org.example.backend.system.mapper.SysUserMapper;
 import org.example.backend.system.service.ClassService;
@@ -193,11 +195,19 @@ public class SystemController {
         return R.ok(systemConfigService.get());
     }
 
-    /** 仅 ADMIN：保存系统参数配置 */
+    /**
+     * 仅 ADMIN：保存系统参数配置。
+     *
+     * 安全验收点④（真实业务接入）：本接口标了 @DecryptParams，请求体须为 {"data":"AES-256-GCM 密文"}。
+     * DecryptRequestBodyAdvice 先解密还原 JSON，再交给 @Valid 按 DTO 上的约束校验，
+     * 因此"解密"没有绕过"校验"：把 maxFileSize 改成 999 一样会被 @Max 拦下。
+     * 前端提交前通过 /api/secure/encrypt 辅助接口把明文 DTO 加密成信封。
+     */
     @SysLog(type = "CONFIG_SAVE", content = "保存系统配置")
     @PreAuthorize("hasAuthority('config:update')")
+    @DecryptParams
     @PostMapping("/config")
-    public R<Void> saveConfig(@RequestBody SystemConfigDTO dto) {
+    public R<Void> saveConfig(@Valid @RequestBody SystemConfigDTO dto) {
         systemConfigService.save(dto);
         return R.ok(null);
     }

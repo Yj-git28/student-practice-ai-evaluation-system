@@ -2,6 +2,7 @@ package org.example.backend.upload.service;
 
 import org.example.backend.common.BizException;
 import org.example.backend.security.LoginUser;
+import org.example.backend.security.upload.FileSecurityValidator;
 import org.example.backend.training.mapper.TrainingResultMapper;
 import org.example.backend.training.service.TrainingResultService;
 import org.example.backend.upload.dto.InitUploadRequest;
@@ -54,16 +55,20 @@ public class UploadService {
     private final UploadMapper mapper;
     private final TrainingResultMapper resultMapper;
     private final TrainingResultService resultService;
+    /** 与普通提交同一套文件安全校验：文件名净化 + 后缀白名单 + 合并后的文件头魔数 */
+    private final FileSecurityValidator fileSecurityValidator;
 
     /** 上传根目录，可用 app.upload.dir 覆盖；默认项目目录下 uploads */
     @Value("${app.upload.dir:uploads}")
     private String uploadDir;
 
     public UploadService(UploadMapper mapper, TrainingResultMapper resultMapper,
-                         TrainingResultService resultService) {
+                         TrainingResultService resultService,
+                         FileSecurityValidator fileSecurityValidator) {
         this.mapper = mapper;
         this.resultMapper = resultMapper;
         this.resultService = resultService;
+        this.fileSecurityValidator = fileSecurityValidator;
     }
 
     /**
@@ -78,8 +83,9 @@ public class UploadService {
         if (status == null || status != 1) {
             throw new BizException(4001, "实训不存在或未发布");
         }
-        String fileName = originalName(req.getFileName());
-        String suffix = suffixOf(fileName);
+        // 与普通提交一致：文件名先净化（剥路径、控制字符），再判后缀白名单
+        String fileName = FileSecurityValidator.sanitizeFileName(req.getFileName());
+        String suffix = FileSecurityValidator.suffixOf(fileName);
         if (!ALLOWED_SUFFIX.contains(suffix)) {
             throw new BizException(4002, "仅支持 pdf/doc/docx/pptx/jpg/jpeg/png 格式");
         }
@@ -234,7 +240,11 @@ public class UploadService {
         String month = YearMonth.now().format(MONTH);
         String storedName = UUID.randomUUID().toString().replace("-", "") + "." + suffix;
         Path dir = Paths.get(uploadDir, month).toAbsolutePath().normalize();
-        Path target = dir.resolve(storedName);
+        Path target = dir.resolve(storedName).normalize();
+        // 二次防御：拼出来的路径必须仍在 uploadDir 之下
+        if (!target.startsWith(dir)) {
+            throw new BizException(4002, "非法的文件存储路径");
+        }
 
         // 按序号升序流式拼接；分片到达顺序不影响最终结果
         try {
@@ -268,6 +278,15 @@ public class UploadService {
             deleteQuietly(target);
             mapper.failTask(req.getUploadId());
             throw new BizException(4093, "合并后文件校验不一致，可能分片丢失或损坏，请重新上传");
+        }
+
+        // 分片链路同样要做文件头校验：MD5 只能证明"和前端算的一致"，证明不了"这不是伪装的文件"
+        try {
+            fileSecurityValidator.verifyFileMagic(target, suffix);
+        } catch (BizException e) {
+            deleteQuietly(target);
+            mapper.failTask(req.getUploadId());
+            throw e;
         }
 
         String filePath = "uploads/" + month + "/" + storedName;
@@ -340,17 +359,5 @@ public class UploadService {
             throw new BizException(4002, "文件校验值不能为空");
         }
         return text;
-    }
-
-    private static String originalName(String name) {
-        String text = name == null ? "" : name.replace('\\', '/');
-        text = text.substring(text.lastIndexOf('/') + 1).trim();
-        return text.isEmpty() ? "未命名文件" : text;
-    }
-
-    private static String suffixOf(String fileName) {
-        int dot = fileName.lastIndexOf('.');
-        if (dot < 0 || dot == fileName.length() - 1) return "";
-        return fileName.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 }

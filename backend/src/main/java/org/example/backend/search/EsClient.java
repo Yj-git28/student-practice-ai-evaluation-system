@@ -1,5 +1,6 @@
 package org.example.backend.search;
 
+import org.example.backend.security.web.OutboundUrlGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +34,7 @@ public class EsClient {
     private static final Logger log = LoggerFactory.getLogger(EsClient.class);
 
     private final ObjectMapper json;
+    private final OutboundUrlGuard outboundUrlGuard;
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3))
             .build();
@@ -47,8 +49,9 @@ public class EsClient {
     /** 日志索引只建一次，避免每次搜索都发一次 HEAD */
     private volatile boolean logIndexReady = false;
 
-    public EsClient(ObjectMapper json) {
+    public EsClient(ObjectMapper json, OutboundUrlGuard outboundUrlGuard) {
         this.json = json;
+        this.outboundUrlGuard = outboundUrlGuard;
     }
 
     public boolean enabled() {
@@ -382,6 +385,9 @@ public class EsClient {
 
     private HttpResponse<String> raw(String method, String path, String body, int timeoutSeconds) {
         try {
+            // SSRF 防护：所有出站请求在拼 URI 前统一过一遍白名单/内网校验。
+            // path 都是本类内部构造的常量路径，唯一的用户可控风险点是 baseUrl 配置。
+            outboundUrlGuard.assertSafe(baseUrl);
             // _bulk 接口要求 NDJSON，其余接口用 JSON
             String contentType = path.contains("_bulk") ? "application/x-ndjson" : "application/json";
             HttpRequest.Builder b = HttpRequest.newBuilder()
