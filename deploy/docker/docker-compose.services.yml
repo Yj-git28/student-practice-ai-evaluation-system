@@ -150,6 +150,13 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_general_ci
       - --default-time-zone=+08:00
+      # binlog：记录所有数据变更，配合 mysqldump 全量备份可做时间点恢复（PITR）
+      # ROW 格式记录行级前后镜像，恢复最精确；server-id 单实例固定为 1
+      # 注意：binlog 从开启那刻才开始记录，改此项需删除并重建 mysql 容器与数据卷才生效
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --server-id=1
+      - --binlog-expire-logs-seconds=1209600
     volumes:
       # 首次启动自动导入共享库快照；已有数据卷时不会重复导入
       - ./mysql/initdb:/docker-entrypoint-initdb.d:ro
