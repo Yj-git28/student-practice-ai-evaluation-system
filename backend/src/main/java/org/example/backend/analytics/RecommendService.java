@@ -7,9 +7,11 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 实时推荐。
@@ -38,7 +40,14 @@ public class RecommendService {
         List<Map<String, Object>> out = new ArrayList<>();
         LocalDateTime now = LocalDateTime.now();
 
-        for (Map<String, Object> row : mapper.pendingReviewList(teacherId, 3)) {
+        // 同一学生反复提交同一份文件时只推荐一次，避免大屏上出现三条一模一样的“待复核”
+        Set<String> seenPending = new HashSet<>();
+        int pendingAdded = 0;
+        for (Map<String, Object> row : mapper.pendingReviewList(teacherId, 12)) {
+            String key = str(row.get("studentName")) + "|" + str(row.get("title"));
+            if (seenPending.contains(key) || pendingAdded >= 3) continue;
+            seenPending.add(key);
+            pendingAdded++;
             Long hours = hoursBetween(row.get("submitTime"), now);
             double score = Math.min(0.99, 0.88 + Math.min(hours, 72) / 720.0);
             out.add(item(
