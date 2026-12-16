@@ -6,14 +6,9 @@ import { trackPageView } from '@/utils/behavior'
 // 只放不需要登录的静态路由
 const constantRoutes = [
   { path: '/login', name: 'Login', component: () => import('@/views/Login.vue') },
-  { path: '/403',  name: 'NoPermission', component: () => import('@/views/403.vue') },
-  // 数据大屏：全屏页，不套 LayoutMain，也不进动态菜单（由头部按钮新窗口打开）
-  {
-    path: '/screen',
-    name: 'DataScreen',
-    component: () => import('@/views/screen/DataScreen.vue'),
-    meta: { title: '数据大屏', fullScreen: true }
-  }
+  { path: '/403',  name: 'NoPermission', component: () => import('@/views/403.vue') }
+  // 数据大屏 /screen 不在这里：它作为 LayoutRoot 的子路由注册（见 usePermissionStore），
+  // 这样打开时渲染在后台框架右侧内容区，而不是另起一个独立全屏页。
 ]
 
 const router = createRouter({

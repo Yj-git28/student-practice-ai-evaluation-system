@@ -29,7 +29,7 @@
         <!-- 全局搜索：常驻顶部栏左侧 -->
         <GlobalSearch />
         <div class="header-right">
-          <!-- 数据大屏：独立窗口打开，投屏时 F11 就是纯大屏 -->
+          <!-- 数据大屏：在当前页右侧区域打开，不再新开窗口 -->
           <el-button size="small" type="primary" plain style="margin-right:16px" @click="openScreen">
             数据大屏
           </el-button>
@@ -39,7 +39,7 @@
           </el-tooltip>
         </div>
       </el-header>
-      <el-main style="background:#f2f3f5;overflow:auto">
+      <el-main style="background:#f2f3f5;overflow:auto;position:relative">
         <router-view></router-view>
       </el-main>
     </el-container>
@@ -73,10 +73,10 @@ const filterGlobalSearch = nodes => (nodes || [])
   }))
 const menuList = computed(() => filterGlobalSearch(permStore.menus))
 
-// 大屏独立窗口：全屏路由不套后台框架，投屏时按 F11 就是纯大屏
+// 大屏在当前页面右侧区域打开（/screen 是 LayoutRoot 的子路由），不新开窗口
 const openScreen = () => {
   track('click', { page: '/layout', extra: 'open-screen' })
-  window.open('/screen', '_blank')
+  if (router.currentRoute.value.path !== '/screen') router.push('/screen')
 }
 
 const handleLogout = async () => {

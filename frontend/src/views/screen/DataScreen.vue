@@ -1,4 +1,5 @@
 <template>
+  <div class="screen-page">
   <ScreenScaler>
     <div class="canvas" :class="{ 'is-degraded': degraded }">
       <!-- ===== 顶栏 ===== -->
@@ -27,7 +28,7 @@
         </div>
 
         <div class="top-right">
-          <button v-if="canBack" class="back-btn" @click="goBack">返回后台</button>
+          <button class="back-btn" @click="toggleFullscreen">{{ isFullscreen ? '退出全屏' : '全屏展示' }}</button>
           <button v-if="isAdmin" class="seed-btn" :disabled="seeding" @click="seedDemo">
             {{ seeding ? '写入中…' : '造演示数据' }}
           </button>
@@ -149,6 +150,7 @@
       </footer>
     </div>
   </ScreenScaler>
+  </div>
 </template>
 
 <script setup>
@@ -160,20 +162,27 @@ import { useScreenSocket } from '@/composables/useScreenSocket'
 import { track } from '@/utils/tracker'
 import request from '@/utils/request'
 import { ElMessage } from 'element-plus'
-import { useRouter } from 'vue-router'
 
 const snapshot = ref(null)
 const activeRole = ref('')
 const clock = ref('')
 const lastOkAt = ref(0)
 
-const router = useRouter()
-// 从左侧菜单进大屏时是"当前标签页"，要留一个回后台的入口；从按钮新开窗口打开就不需要
-const canBack = ref(false)
+// 大屏现在嵌在后台框架右侧区域里渲染，投屏时用这个按钮把整个窗口切成全屏，
+// 退出全屏后仍然停在后台框架内（不再单独开窗口，路由状态也不会丢）
+const isFullscreen = ref(false)
 
-function goBack() {
-  if (window.history.length > 1) router.back()
-  else router.push('/')
+function toggleFullscreen() {
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {})
+  } else {
+    const el = document.documentElement
+    if (el.requestFullscreen) el.requestFullscreen().catch(() => {})
+  }
+}
+
+function onFullscreenChange() {
+  isFullscreen.value = !!document.fullscreenElement
 }
 
 const roleTabs = [
@@ -478,7 +487,8 @@ let clockTimer = null
 
 onMounted(() => {
   track('screen_view', { page: '/screen' })
-  canBack.value = !window.opener
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+  isFullscreen.value = !!document.fullscreenElement
   const p = n => String(n).padStart(2, '0')
   const tick = () => {
     const d = new Date()
@@ -496,12 +506,20 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
   if (clockTimer) clearInterval(clockTimer)
   clockTimer = null
 })
 </script>
 
 <style scoped>
+/* 嵌在后台框架右侧区域时铺满可用空间（el-main 已设 position:relative） */
+.screen-page {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #03060d;
+}
 .canvas {
   width: 1920px;
   height: 1080px;

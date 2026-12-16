@@ -41,8 +41,12 @@ const stageStyle = computed(() => ({
 }))
 
 function recalc() {
-  const w = window.innerWidth
-  const h = window.innerHeight
+  // 量宿主容器而不是窗口：大屏已经嵌在后台框架右侧区域里，
+  // 用 window 尺寸会把画布撑出容器、盖住侧边栏和顶栏。
+  const el = host.value
+  const rect = el ? el.getBoundingClientRect() : null
+  const w = rect && rect.width > 0 ? rect.width : window.innerWidth
+  const h = rect && rect.height > 0 ? rect.height : window.innerHeight
   // 留 0 边距：投影仪上多留白反而显得没铺满
   scale.value = Math.min(w / props.width, h / props.height)
   ready.value = true
@@ -62,6 +66,7 @@ onMounted(() => {
   window.addEventListener('orientationchange', onResize)
   if (host.value && 'ResizeObserver' in window) {
     ro = new ResizeObserver(onResize)
+    // 容器自身尺寸变化（侧边栏折叠、窗口拖拽、嵌入式布局）都要重算
     ro.observe(host.value)
   }
 })
@@ -79,8 +84,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .scaler {
-  position: fixed;
-  inset: 0;
+  position: relative;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   background: radial-gradient(circle at 50% 0%, #0d2a4d 0%, #050b18 60%, #03060d 100%);
 }

@@ -55,13 +55,22 @@ export const usePermissionStore = defineStore('permission', {
       // 递归把所有带 permPath 的节点都收进路由，避免叶子菜单掉 403
       const walk = (nodes) => {
         nodes.forEach(m => {
-          // /screen 已经是 constantRoutes 里的全屏路由，若再作为 LayoutRoot 子路由注册会出现重复路径，
-          // 导致大屏被套进后台框架。这里只让它出现在菜单里，不生成动态路由。
+          // /screen 固定注册一次（见下方），菜单里再出现就会重复路径，这里跳过
           if (m.permPath && m.permPath !== '/screen') leafRoutes.push(this.toRoute(m))
           if (m.children && m.children.length) walk(m.children)
         })
       }
       walk(this.menus)
+
+      // 数据大屏：作为 LayoutRoot 的子路由，点开后在右侧内容区渲染（不新开窗口）。
+      // 即使数据库里没配 screen:view 菜单，这里也注册，保证头部按钮和直达 URL 都能用；
+      // 数据范围仍由后端按登录身份裁剪。
+      leafRoutes.push({
+        path: '/screen',
+        name: 'DataScreen',
+        component: () => import('@/views/screen/DataScreen.vue'),
+        meta: { title: '数据大屏', permission: 'screen:view', dynamic: true }
+      })
 
       const routes = [{
         path: '/',
