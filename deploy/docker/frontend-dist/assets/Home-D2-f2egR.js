@@ -1,0 +1,1 @@
+import{L as e,d as t,m as n,t as r}from"./_plugin-vue_export-helper-CymkOex_.js";var i={},a={class:`home`};function o(r,i){return e(),n(`div`,a,[...i[0]||=[t(`h1`,null,`首页`,-1),t(`p`,null,`Vite + Vue3 + VueRouter + Pinia 项目`,-1)]])}var s=r(i,[[`render`,o],[`__scopeId`,`data-v-d0f035d2`]]);export{s as default};

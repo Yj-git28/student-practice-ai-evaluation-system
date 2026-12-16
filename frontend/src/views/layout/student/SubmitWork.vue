@@ -93,7 +93,18 @@
       <el-table-column label="提交时间" width="160">
         <template #default="{ row }">{{ formatTime(row.submitTime) }}</template>
       </el-table-column>
-      <el-table-column prop="fileName" label="提交文件" min-width="180" show-overflow-tooltip/>
+      <el-table-column prop="fileName" label="提交文件" min-width="200" show-overflow-tooltip>
+        <template #default="{ row }">
+          <template v-if="row.fileName">
+            <el-button link type="primary" class="file-link" @click="previewResultFile(row.resultId, row.fileName)">
+              {{ row.fileName }}
+            </el-button>
+            <el-button link type="primary" size="small" class="download-link" title="下载文件"
+                       @click="downloadResultFile(row.resultId, row.fileName)">下载</el-button>
+          </template>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="aiScore" label="AI 得分" width="90">
         <template #default="{ row }">{{ row.aiScore ?? '-' }}</template>
       </el-table-column>
@@ -120,6 +131,7 @@ import request from '@/utils/request'
 import { trackEvent } from '@/utils/behavior'
 import { ElMessage } from 'element-plus'
 import { track } from '@/utils/tracker'
+import { downloadResultFile, previewResultFile } from '@/utils/download'
 import CryptoJS from 'crypto-js'
 
 const ALLOW_SUFFIX = ['pdf', 'doc', 'docx', 'pptx', 'jpg', 'jpeg', 'png']
@@ -448,5 +460,18 @@ onMounted(async () => {
 
 .final-box {
   margin-top: 10px;
+}
+
+.file-link {
+  max-width: 150px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.download-link {
+  margin-left: 6px;
+  vertical-align: middle;
 }
 </style>

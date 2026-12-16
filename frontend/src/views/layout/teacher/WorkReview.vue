@@ -30,8 +30,17 @@
       <el-table-column prop="trainingName" label="实训任务" min-width="160" show-overflow-tooltip>
         <template #default="{ row }">{{ row.trainingName || '-' }}</template>
       </el-table-column>
-      <el-table-column prop="fileName" label="提交文件" min-width="170" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.fileName || '-' }}</template>
+      <el-table-column prop="fileName" label="提交文件" min-width="200" show-overflow-tooltip>
+        <template #default="{ row }">
+          <template v-if="row.fileName">
+            <el-button link type="primary" class="file-link" @click="previewResultFile(row.resultId, row.fileName)">
+              {{ row.fileName }}
+            </el-button>
+            <el-button link type="primary" size="small" class="download-link" title="下载文件"
+                       @click="downloadResultFile(row.resultId, row.fileName)">下载</el-button>
+          </template>
+          <span v-else>-</span>
+        </template>
       </el-table-column>
       <el-table-column label="提交时间" width="150">
         <template #default="{ row }">{{ formatTime(row.submitTime) }}</template>
@@ -71,7 +80,12 @@
         <el-descriptions-item label="班级">{{ currentRow.className || '-' }}</el-descriptions-item>
         <el-descriptions-item label="实训任务" :span="2">{{ currentRow.trainingName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="AI得分">{{ currentRow.aiScore ?? '-' }}</el-descriptions-item>
-        <el-descriptions-item label="提交文件">{{ currentRow.fileName || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="提交文件">
+          <el-button v-if="currentRow.fileName" link type="primary" @click="previewResultFile(currentRow.resultId, currentRow.fileName)">
+            {{ currentRow.fileName }}
+          </el-button>
+          <span v-else>-</span>
+        </el-descriptions-item>
       </el-descriptions>
       <el-alert
         :title="'AI 评语：' + (currentRow.aiComment || '暂无评语')"
@@ -103,6 +117,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import request from '@/utils/request'
 import { ElMessage } from 'element-plus'
 import { track } from '@/utils/tracker'
+import { downloadResultFile, previewResultFile } from '@/utils/download'
 
 const list = ref([])
 const loading = ref(false)
@@ -255,5 +270,18 @@ onMounted(loadList)
   margin-left: 10px;
   font-size: 12px;
   color: #909399;
+}
+
+.file-link {
+  max-width: 150px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.download-link {
+  margin-left: 6px;
+  vertical-align: middle;
 }
 </style>
