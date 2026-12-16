@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.example.backend.system.mapper.ClassMapper">
+
+    <!-- resultType="map"：列名即 Map 的 key，保留原 JdbcClient 的别名写法 -->
+    <select id="selectAll" resultType="java.util.Map">
+        SELECT class_id AS classId, class_name AS className, grade
+        FROM class
+        ORDER BY grade DESC, class_name
+    </select>
+
+    <select id="selectGrades" resultType="java.lang.String">
+        SELECT DISTINCT grade FROM class
+        WHERE grade IS NOT NULL AND grade &lt;&gt; ''
+        ORDER BY grade DESC
+    </select>
+
+    <select id="selectIdByName" resultType="java.lang.Long">
+        SELECT class_id FROM class WHERE class_name = #{className}
+    </select>
+
+    <!-- COUNT>0 映射为 boolean：MySQL 返回 0/1，MyBatis 自动转 true/false -->
+    <select id="exists" resultType="java.lang.Boolean">
+        SELECT COUNT(1) &gt; 0 FROM class WHERE class_id = #{classId}
+    </select>
+
+    <!-- 编辑时排除自己：excludeId 为空则不加排除条件（新增场景） -->
+    <select id="existsByName" resultType="java.lang.Boolean">
+        SELECT COUNT(1) &gt; 0 FROM class
+        WHERE class_name = #{className}
+        <if test="excludeId != null">
+            AND class_id &lt;&gt; #{excludeId}
+        </if>
+    </select>
+
+    <insert id="insert">
+        INSERT INTO class(class_name, grade)
+        VALUES (#{className}, NULLIF(#{grade}, ''))
+    </insert>
+
+    <update id="update">
+        UPDATE class
+        SET class_name = #{className}, grade = NULLIF(#{grade}, '')
+        WHERE class_id = #{classId}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM class WHERE class_id = #{classId}
+    </delete>
+
+    <select id="countUsers" resultType="java.lang.Integer">
+        SELECT COUNT(1) FROM sys_user WHERE class_id = #{classId} AND deleted = 0
+    </select>
+
+</mapper>

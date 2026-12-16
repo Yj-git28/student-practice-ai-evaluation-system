@@ -1,86 +1,46 @@
 package org.example.backend.system.mapper;
 
-import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Repository;
+import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/** 班级表（表名 class）：支持按年级/班级筛选 */
-@Repository
-public class ClassMapper {
+/**
+ * 班级表（表名 class）：支持按年级/班级筛选。
+ *
+ * <p>本 Mapper 已由原 JdbcClient 实现迁移为 MyBatis 的 Mapper 接口：
+ * 方法签名保持不变，SQL 全部下沉到 resources/mapper/ClassMapper.xml，
+ * Service / Controller 层的调用方式无需任何改动。</p>
+ */
+public interface ClassMapper {
 
-    private final JdbcClient jdbc;
+    /** 全部班级，按年级倒序、班级名排序 */
+    List<Map<String, Object>> selectAll();
 
-    public ClassMapper(JdbcClient jdbc) {
-        this.jdbc = jdbc;
-    }
+    /** 所有非空年级（去重倒序） */
+    List<String> selectGrades();
 
-    public List<Map<String, Object>> selectAll() {
-        return jdbc.sql("""
-                SELECT class_id AS classId, class_name AS className, grade
-                FROM class
-                ORDER BY grade DESC, class_name
-                """)
-                .query().listOfRows();
-    }
+    /** 按班级名查 id */
+    Optional<Long> selectIdByName(@Param("className") String className);
 
-    public List<String> selectGrades() {
-        return jdbc.sql("""
-                SELECT DISTINCT grade FROM class
-                WHERE grade IS NOT NULL AND grade <> ''
-                ORDER BY grade DESC
-                """)
-                .query(String.class).list();
-    }
+    /** 班级是否存在 */
+    boolean exists(@Param("classId") Long classId);
 
-    public Optional<Long> selectIdByName(String className) {
-        return jdbc.sql("SELECT class_id FROM class WHERE class_name = :n")
-                .param("n", className)
-                .query(Long.class)
-                .optional();
-    }
+    /** 班级名是否重复（编辑时排除自己，excludeId 为空表示新增） */
+    boolean existsByName(@Param("className") String className, @Param("excludeId") Long excludeId);
 
-    public boolean exists(Long classId) {
-        Integer c = jdbc.sql("SELECT COUNT(1) FROM class WHERE class_id = :id")
-                .param("id", classId)
-                .query(Integer.class).single();
-        return c != null && c > 0;
-    }
+    /** 新增班级 */
+    void insert(@Param("className") String className, @Param("grade") String grade);
 
-    /** 班级名是否重复（编辑时排除自己） */
-    public boolean existsByName(String className, Long excludeId) {
-        Integer c = jdbc.sql("SELECT COUNT(1) FROM class WHERE class_name = :n AND class_id <> :id")
-                .param("n", className)
-                .param("id", excludeId == null ? 0L : excludeId)
-                .query(Integer.class).single();
-        return c != null && c > 0;
-    }
+    /** 编辑班级 */
+    void update(@Param("classId") Long classId,
+                @Param("className") String className,
+                @Param("grade") String grade);
 
-    public void insert(String className, String grade) {
-        jdbc.sql("INSERT INTO class(class_name, grade) VALUES (:n, NULLIF(:g, ''))")
-                .param("n", className).param("g", grade == null ? "" : grade)
-                .update();
-    }
-
-    public void update(Long classId, String className, String grade) {
-        jdbc.sql("UPDATE class SET class_name = :n, grade = NULLIF(:g, '') WHERE class_id = :id")
-                .param("n", className).param("g", grade == null ? "" : grade)
-                .param("id", classId)
-                .update();
-    }
-
-    public void deleteById(Long classId) {
-        jdbc.sql("DELETE FROM class WHERE class_id = :id")
-                .param("id", classId).update();
-    }
+    /** 删除班级 */
+    void deleteById(@Param("classId") Long classId);
 
     /** 该班级下的有效账号数，用于阻止删除仍有成员的班级 */
-    public int countUsers(Long classId) {
-        Integer c = jdbc.sql("SELECT COUNT(1) FROM sys_user WHERE class_id = :id AND deleted = 0")
-                .param("id", classId)
-                .query(Integer.class).single();
-        return c == null ? 0 : c;
-    }
+    int countUsers(@Param("classId") Long classId);
 }

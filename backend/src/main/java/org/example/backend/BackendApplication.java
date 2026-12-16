@@ -2,10 +2,13 @@ package org.example.backend;
 
 import org.example.backend.security.crypto.ConfigEncryptTool;
 import org.example.backend.security.crypto.CryptoKeys;
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
+// MyBatis：扫描 Mapper 接口（当前 ClassMapper 已迁移为 @Mapper 接口 + XML 映射）
+@MapperScan("org.example.backend.system.mapper")
 public class BackendApplication {
 
     private static final String TOOL_ENCRYPT = "--tool:encrypt=";
