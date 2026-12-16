@@ -65,6 +65,19 @@ services:
       AI_ENABLED: "true"
       # ---- 文件上传目录（容器内路径，挂卷持久化）----
       APP_UPLOAD_DIR: /app/uploads
+      # ---- 文件存储：local=本地磁盘(默认)；cos=腾讯云 COS ----
+      # 密钥放同目录 .env（已 gitignore），不写死在 compose；未填时保持 local 不影响演示
+      # 短名供 application.properties 的 ${...} 占位符消费（可靠绑定）；长名给宽松绑定兜底
+      STORAGE_TYPE: ${STORAGE_TYPE:-local}
+      COS_SECRET_ID: ${COS_SECRET_ID:-}
+      COS_SECRET_KEY: ${COS_SECRET_KEY:-}
+      COS_BUCKET: ${COS_BUCKET:-}
+      COS_REGION: ${COS_REGION:-ap-chengdu}
+      APP_STORAGE_TYPE: ${STORAGE_TYPE:-local}
+      APP_STORAGE_COS_SECRET_ID: ${COS_SECRET_ID:-}
+      APP_STORAGE_COS_SECRET_KEY: ${COS_SECRET_KEY:-}
+      APP_STORAGE_COS_BUCKET: ${COS_BUCKET:-}
+      APP_STORAGE_COS_REGION: ${COS_REGION:-ap-chengdu}
       # ---- 实例标识：负载均衡演示时用于区分请求落到哪台后端 ----
       APP_INSTANCE_ID: backend-1
     volumes: &backend-volumes

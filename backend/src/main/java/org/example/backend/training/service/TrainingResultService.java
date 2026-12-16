@@ -148,10 +148,14 @@ public class TrainingResultService {
         } catch (IOException e) {
             throw new BizException(500, "文件保存失败：" + e.getMessage());
         }
-        // 相对路径入库，避免换机器后绝对路径失效
+        // 相对路径入库，避免换机器后绝对路径失效；该 key 同时也是 COS 对象键，三者一致
         String filePath = "uploads/" + month + "/" + storedName;
         // ② 完整性摘要：上传时算一次入库，下载时再算一次比对，可发现文件被替换/损坏
         String fileSha256 = fileDigest(target);
+
+        // ③ 双写到对象存储：本地文件保留（AI 评分/下载依赖），同一份字节推到 COS。
+        //    COS key 与入库 file_path 一致，下载时本地优先、本地缺失自动从 COS 拉取。
+        mirrorToCos(target, filePath, suffix);
 
         mapper.insert(trainingId, user.getUserId(), fileName, filePath, suffix, fileSha256);
         Long resultId = mapper.lastInsertId();
@@ -223,6 +227,8 @@ public class TrainingResultService {
     public Map<String, Object> saveResultAndScore(Long trainingId, Long studentId, String username,
                                                   String fileName, String filePath, String suffix,
                                                   Path storedFile) {
+        // 分片合并链路同样双写到 COS（key 与 file_path 一致），保证两条上传入口行为统一
+        mirrorToCos(storedFile, filePath, suffix);
         // 分片合并路径同样要记完整性摘要：下载时会用它比对，避免"绕过普通提交就不校验"
         mapper.insert(trainingId, studentId, fileName, filePath, suffix, fileDigest(storedFile));
         Long resultId = mapper.lastInsertId();
@@ -370,6 +376,37 @@ public class TrainingResultService {
         String fileName = FileSecurityValidator.sanitizeFileName(String.valueOf(row.get("fileName")));
         String suffix = FileSecurityValidator.suffixOf(fileName);
         return new StoredFile(fileName, contentTypeOf(suffix), content);
+    }
+
+    /**
+     * 双写到对象存储：本地已落盘的文件，再经 FileStorage 推一份到 COS。
+     * local 模式直接返回（保持原行为，零额外开销）；cos 模式上传同一份字节，
+     * key 使用入库的 filePath（uploads/yyyyMM/uuid.ext），与本地路径、数据库记录一致。
+     * 上传失败抛 BizException，由 @Transactional 回滚数据库记录，并清理本地残留文件，
+     * 保证"提交成功 = COS 已收到"，不产生 orphan 文件。
+     */
+    private void mirrorToCos(Path local, String key, String suffix) {
+        if (!"cos".equalsIgnoreCase(fileStorage.type())) {
+            return;
+        }
+        String contentType = contentTypeOf(suffix);
+        try (InputStream in = Files.newInputStream(local)) {
+            fileStorage.put(key, in, Files.size(local), contentType);
+            log.info("文件已上传到 COS key={} size={} contentType={}", key, Files.size(local), contentType);
+        } catch (BizException e) {
+            // COS 上传失败：清理本地残留，交给事务回滚
+            try {
+                Files.deleteIfExists(local);
+            } catch (IOException ignored) {
+            }
+            throw e;
+        } catch (IOException e) {
+            try {
+                Files.deleteIfExists(local);
+            } catch (IOException ignored) {
+            }
+            throw new BizException(500, "读取本地文件以同步 COS 失败：" + e.getMessage());
+        }
     }
 
     /** 读取文件：先按存储抽象取（兼容 local 与 cos），失败再按本地路径兜底 */
