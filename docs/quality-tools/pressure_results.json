@@ -1,0 +1,23 @@
+{
+  "duration_sec": 60,
+  "results": [
+    {
+      "concurrency": 10,
+      "ok": 80061,
+      "err": 0,
+      "avg_ms": 7.5,
+      "p90_ms": 8.6,
+      "max_ms": 39.8,
+      "tps": 1334.3
+    },
+    {
+      "concurrency": 50,
+      "ok": 88632,
+      "err": 0,
+      "avg_ms": 33.5,
+      "p90_ms": 51.2,
+      "max_ms": 228.7,
+      "tps": 1477.2
+    }
+  ]
+}

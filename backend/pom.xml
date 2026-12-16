@@ -159,6 +159,48 @@
                     </excludes>
                 </configuration>
             </plugin>
-        </plugins>
+        
+
+            <!-- SpotBugs 静态缺陷分析：不运行程序，扫描编译后的 .class 字节码找隐患 -->
+            <plugin>
+                <groupId>com.github.spotbugs</groupId>
+                <artifactId>spotbugs-maven-plugin</artifactId>
+                <version>4.8.6.4</version>
+                <configuration>
+                    <!-- 只报“中”和“高”等级，过滤低级提示 -->
+                    <threshold>medium</threshold>
+                    <!-- 扫出问题也不让构建失败 -->
+                    <failOnError>false</failOnError>
+                    <!-- 分析力度中间档，只扫主代码不扫测试 -->
+                    <effort>default</effort>
+                    <includeTests>false</includeTests>
+                </configuration>
+            </plugin>
+
+            <!-- Checkstyle 编码规范检查：不运行程序，只读源码，检查命名/导入/空白/行宽 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-checkstyle-plugin</artifactId>
+                <version>3.6.0</version>
+                <configuration>
+                    <!-- 规则文件：按四类精简规则，避免 sun_checks 的成百上千条噪音 -->
+                    <configLocation>${project.basedir}/checkstyle.xml</configLocation>
+                    <!-- 只出报告，不让构建失败（与 PPT 口径一致） -->
+                    <failOnViolation>false</failOnViolation>
+                    <!-- 只扫主代码，不扫测试 -->
+                    <includeTestSourceDirectory>false</includeTestSourceDirectory>
+                    <!-- 命令行直接打印违规，方便演示 -->
+                    <consoleOutput>true</consoleOutput>
+                </configuration>
+                <dependencies>
+                    <!-- 显式指定较新的 checkstyle 内核，兼容 record 等 Java 17 语法 -->
+                    <dependency>
+                        <groupId>com.puppycrawl.tools</groupId>
+                        <artifactId>checkstyle</artifactId>
+                        <version>10.21.4</version>
+                    </dependency>
+                </dependencies>
+            </plugin>
+</plugins>
     </build>
 </project>

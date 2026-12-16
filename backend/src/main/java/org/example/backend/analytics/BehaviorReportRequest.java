@@ -8,4 +8,9 @@ import java.util.List;
  * 减少请求数，也顺手避开“页面关闭时最后几条丢失”的问题（pagehide 时立刻 flush）。
  */
 public record BehaviorReportRequest(List<BehaviorEventDTO> events, String clientId) {
+    public BehaviorReportRequest {
+        events = events == null ? List.of() : List.copyOf(events);
+    }
+    @Override
+    public List<BehaviorEventDTO> events() { return events; }
 }

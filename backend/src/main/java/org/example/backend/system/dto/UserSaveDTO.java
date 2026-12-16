@@ -1,6 +1,8 @@
 package org.example.backend.system.dto;
 
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Collections;
 
 /** 管理员新增/编辑用户、批量导入的入参 */
 public class UserSaveDTO {
@@ -30,8 +32,8 @@ public class UserSaveDTO {
     public Integer getRoleId() { return roleId; }
     public void setRoleId(Integer roleId) { this.roleId = roleId; }
 
-    public List<Long> getRoleIds() { return roleIds; }
-    public void setRoleIds(List<Long> roleIds) { this.roleIds = roleIds; }
+    public List<Long> getRoleIds() { return roleIds == null ? null : Collections.unmodifiableList(roleIds); }
+    public void setRoleIds(List<Long> roleIds) { this.roleIds = roleIds == null ? null : new ArrayList<>(roleIds); }
 
     public Long getClassId() { return classId; }
     public void setClassId(Long classId) { this.classId = classId; }

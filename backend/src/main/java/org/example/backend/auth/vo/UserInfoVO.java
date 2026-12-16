@@ -3,6 +3,9 @@ import org.example.backend.system.entity.SysPermission;
 
 import java.util.List;
 import java.util.Set;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.ArrayList;
 
 public class UserInfoVO {
     private Long userId;
@@ -34,12 +37,12 @@ public class UserInfoVO {
     public void setRoleName(String roleName) { this.roleName = roleName; }
     public Long getClassId() { return classId; }
     public void setClassId(Long classId) { this.classId = classId; }
-    public Set<String> getRoles() { return roles; }
-    public void setRoles(Set<String> roles) { this.roles = roles; }
-    public Set<String> getPermissions() { return permissions; }
-    public void setPermissions(Set<String> permissions) { this.permissions = permissions; }
-    public List<SysPermission> getMenus() { return menus; }
-    public void setMenus(List<SysPermission> menus) { this.menus = menus; }
+    public Set<String> getRoles() { return roles == null ? null : Collections.unmodifiableSet(roles); }
+    public void setRoles(Set<String> roles) { this.roles = roles == null ? null : new HashSet<>(roles); }
+    public Set<String> getPermissions() { return permissions == null ? null : Collections.unmodifiableSet(permissions); }
+    public void setPermissions(Set<String> permissions) { this.permissions = permissions == null ? null : new HashSet<>(permissions); }
+    public List<SysPermission> getMenus() { return menus == null ? null : Collections.unmodifiableList(menus); }
+    public void setMenus(List<SysPermission> menus) { this.menus = menus == null ? null : new ArrayList<>(menus); }
     public Integer getDataScope() { return dataScope; }
     public void setDataScope(Integer dataScope) { this.dataScope = dataScope; }
 }

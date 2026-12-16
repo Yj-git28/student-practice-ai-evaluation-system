@@ -2,6 +2,7 @@ package org.example.backend.system.entity;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Collections;
 
 public class SysPermission {
     private Long permissionId;
@@ -32,6 +33,7 @@ public class SysPermission {
     public void setIcon(String icon) { this.icon = icon; }
     public Integer getSort() { return sort; }
     public void setSort(Integer sort) { this.sort = sort; }
-    public List<SysPermission> getChildren() { return children; }
-    public void setChildren(List<SysPermission> children) { this.children = children; }
+    public List<SysPermission> getChildren() { return Collections.unmodifiableList(children); }
+    public void setChildren(List<SysPermission> children) { this.children = children == null ? new ArrayList<>() : new ArrayList<>(children); }
+    public void addChild(SysPermission child) { this.children.add(child); }
 }

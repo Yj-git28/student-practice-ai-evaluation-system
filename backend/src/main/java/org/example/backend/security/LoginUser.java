@@ -58,10 +58,10 @@ public class LoginUser implements UserDetails {
     public Long getClassId() { return classId; }
     public void setClassId(Long classId) { this.classId = classId; }
     public void setPassword(String password) { this.password = password; }
-    public Set<String> getRoles() { return roles; }
-    public void setRoles(Set<String> roles) { this.roles = roles; }
-    public Set<String> getPermissions() { return permissions; }
-    public void setPermissions(Set<String> permissions) { this.permissions = permissions; }
+    public Set<String> getRoles() { return Collections.unmodifiableSet(roles); }
+    public void setRoles(Set<String> roles) { this.roles = roles == null ? new HashSet<>() : new HashSet<>(roles); }
+    public Set<String> getPermissions() { return Collections.unmodifiableSet(permissions); }
+    public void setPermissions(Set<String> permissions) { this.permissions = permissions == null ? new HashSet<>() : new HashSet<>(permissions); }
     public Integer getDataScope() { return dataScope; }
     public void setDataScope(Integer dataScope) { this.dataScope = dataScope; }
 }

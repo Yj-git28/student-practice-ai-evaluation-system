@@ -326,7 +326,7 @@ public class AuthService {
             if (pid == 0L || parent == null) {
                 roots.add(p);          // 顶层 或 孤儿 → 都当根
             } else {
-                parent.getChildren().add(p);
+                parent.addChild(p);
             }
         }
         return roots;

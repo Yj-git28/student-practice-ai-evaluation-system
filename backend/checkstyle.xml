@@ -1,0 +1,49 @@
+<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC
+    "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+    "https://checkstyle.org/dtds/configuration_1_3.dtd">
+
+<!--
+  Checkstyle 精简规则：只启用四类，与答辩 PPT 口径一致
+    1) 命名规范  2) 导入规范（禁 * 通配、禁无用导入）  3) 空白空格  4) 行宽 <= 150
+  全局 severity=warning：只出报告，不因风格问题失败构建。
+  刻意不引入 sun_checks 的缩进/javadoc/花括号规则，避免成百上千条与本次实践无关的音。
+-->
+<module name="Checker">
+    <property name="charset" value="UTF-8"/>
+    <property name="severity" value="warning"/>
+    <property name="fileExtensions" value="java"/>
+
+    <!-- 4) 行宽 <= 150；忽略 package/import/URL/注释行，减少噪音 -->
+    <module name="LineLength">
+        <property name="max" value="150"/>
+        <property name="ignorePattern" value="^package.*|^import.*|https?://|^ *\*|^ *//"/>
+    </module>
+
+    <module name="TreeWalker">
+        <!-- 1) 命名规范 -->
+        <module name="PackageName"/>
+        <module name="TypeName"/>
+        <module name="MethodName"/>
+        <module name="MemberName"/>
+        <module name="ParameterName"/>
+        <module name="LocalVariableName"/>
+        <!-- 常量默认全大写；额外放行 log/LOG/LOGGER 等日志对象惯用命名，避免误报 -->
+        <module name="ConstantName">
+            <property name="format" value="^log$|^LOG$|^LOGGER$|^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$"/>
+        </module>
+
+        <!-- 2) 导入规范：禁星号通配、禁无用导入、禁重复导入 -->
+        <module name="AvoidStarImport"/>
+        <module name="UnusedImports">
+            <property name="processJavadoc" value="true"/>
+        </module>
+        <module name="RedundantImport"/>
+
+        <!-- 3) 空白空格 -->
+        <module name="WhitespaceAfter"/>
+        <module name="NoWhitespaceBefore"/>
+        <module name="MethodParamPad"/>
+        <module name="GenericWhitespace"/>
+    </module>
+</module>
