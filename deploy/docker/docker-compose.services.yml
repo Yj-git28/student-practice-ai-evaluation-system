@@ -62,7 +62,15 @@ services:
       # ---- 消息队列：容器内用 Kafka，演示消息队列技术点 ----
       APP_MQ_BROKER: kafka
       # ---- AI 初评：无密钥时自动走本地模拟打分，答辩不受影响 ----
+      # 容器里连的是包内 MySQL（不是共享库），共享库里那把 key 读不到，
+      # 所以密钥必须从 .env 注入（环境变量优先级最高，见 application.properties 的 app.ai.api-key）。
+      # .env 里填了 AI_API_KEY 就是真调云端大模型，留空则降级模拟打分。
       AI_ENABLED: "true"
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com/v1}
+      AI_MODEL: ${AI_MODEL:-deepseek-chat}
+      AI_MODE: ${AI_MODE:-cloud}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-45}
       # ---- 文件上传目录（容器内路径，挂卷持久化）----
       APP_UPLOAD_DIR: /app/uploads
       # ---- 文件存储：local=本地磁盘(默认)；cos=腾讯云 COS ----

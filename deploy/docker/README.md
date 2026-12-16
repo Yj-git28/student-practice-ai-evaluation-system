@@ -107,6 +107,60 @@ copy target\backend-0.0.1-SNAPSHOT.jar <项目>\deploy\docker\backend\app.jar
 - 容器账号 yujie / 123456 是演示值，正式部署请用环境变量覆盖。
 - 宿主机映射 3307 是因为本机 3306 常被占用；别人机器若 3307 也占用，改 compose 端口映射即可（容器内仍是 3306，后端 DB_URL 用服务名不受影响）。
 
+## 老师 / 评委机器上怎么用“真实 AI”
+
+**先说结论：默认这包里是“模拟 AI”，要真调模型必须在 `.env` 里填一次 key。**
+
+原因很直接：容器里的后端连的是**包内 MySQL 快照**（`mysql/initdb/00-training_eval.sql`），不是团队共享库 `10.166.93.195`。而我们配好的那把密钥是写在共享库的 `sys_config.api_key` 里的，快照里没有这一行 → 老师机器上 `keyConfigured=false` → 所有“AI 初评”都是 `70 + 文件名hash % 16` 的模拟分（界面看着正常，但一次模型都没调）。
+
+三种做法，按推荐顺序：
+
+### 做法 1（推荐）：`.env` 里填 key，一行搞定
+
+```powershell
+cd deploy\docker
+copy .env.example .env
+notepad .env          # 把 AI_API_KEY= 改成 AI_API_KEY=sk-xxxx
+docker compose -f docker-compose.services.yml up -d --force-recreate backend1 backend2
+```
+
+`AI_API_KEY` 会被注入到两个后端容器里，**环境变量优先级最高**（高于数据库里的 `sys_config.api_key`），不依赖任何库、不依赖共享网段。
+
+注意：老师机器必须能访问 `https://api.deepseek.com`（公司/校园网可能要放行）。换厂商只改 `AI_BASE_URL` + `AI_MODEL` 两行，通义/智谱/Kimi 都是 OpenAI 兼容接口，代码不用动。
+
+### 做法 2：让老师自己在页面上填
+
+部署起来后，用 `admin` 登录 → 「系统配置」→ 云端 API 密钥 → 填自己的 key → 保存。
+写进的是容器内 MySQL 的 `sys_config.api_key`（AES-GCM 密文），全容器生效，不需要重启。
+适合“老师自己有 key、不想改文件”的场景。缺点：`down -v` 清库后要重填。
+
+### 做法 3（不推荐）：把我们的密钥打进初始化 SQL
+
+往 `mysql/initdb/00-training_eval.sql` 的 `sys_config` 里插一条 `api_key` 的密文，老师开箱即用。
+**但等于把团队共用 key 打包分发**——加密用的是代码里写死的演示口令，任何拿到包的人都能解出来，额度也由你承担。只有“完全不想让老师动手、且能接受 key 外泄”时才这么做，而且要换成低额度专用 key。
+
+### 填完怎么验证是真的
+
+```powershell
+# 1) 登录拿 token（容器内有 admin 账号，密码见 README 账号说明）
+$login = Invoke-RestMethod 'http://localhost:8080/api/auth/login' -Method Post -ContentType 'application/json' -Body '{"username":"admin","password":"123456"}'
+$h = @{ Authorization = "Bearer $($login.data.token)" }
+
+# 2) 配置自检：keyConfigured 必须为 true
+Invoke-RestMethod 'http://localhost:8080/api/ai/status' -Headers $h
+
+# 3) 真打一次模型：返回 {"ok":true,"reply":"ok"} 才算通
+Invoke-RestMethod 'http://localhost:8080/api/ai/health' -Headers $h
+```
+
+或直接看容器日志，出现这一行就是真的：
+
+```
+AI 状态：enabled=true, key=已配置, mode=cloud, model=deepseek-chat, baseUrl=https://api.deepseek.com/v1
+```
+
+`key=未配置` 说明 `.env` 没生效（常见原因：改完 `.env` 只 `restart` 没 `--force-recreate`，`restart` 不会重新读取 `.env`）。
+
 ## 常用命令
 
 ```powershell
