@@ -76,46 +76,59 @@ public class ChatMapper {
         return c != null && c > 0;
     }
 
-    public Long insertMessage(Long trainingId, Long senderId, String senderName, String content) {
+    /**
+     * 落库一条群消息。
+     * @param clientId 客户端幂等ID，可空（HTTP 老调用方不传时由服务端补）
+     * @param seq      服务端会话内发号的单调序号
+     */
+    public Long insertMessage(Long trainingId, Long senderId, String senderName,
+                              String clientId, Long seq, String content) {
         jdbc.sql("""
-                INSERT INTO chat_message(training_id, sender_id, sender_name, content, message_type)
-                VALUES (:tid, :sid, :sname, :content, 1)
+                INSERT INTO chat_message(training_id, sender_id, sender_name, client_id, seq, content, message_type)
+                VALUES (:tid, :sid, :sname, :cid, :seq, :content, 1)
                 """)
                 .param("tid", trainingId)
                 .param("sid", senderId)
                 .param("sname", senderName)
+                .param("cid", clientId)
+                .param("seq", seq)
                 .param("content", content)
                 .update();
         Long id = jdbc.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
         return id == null ? 0L : id;
     }
 
+    /** 按 (群, clientId) 查已落库消息，用于幂等去重：命中说明是重复提交 */
+    public Optional<Map<String, Object>> selectByClientId(Long trainingId, String clientId) {
+        if (clientId == null || clientId.isBlank()) return Optional.empty();
+        return jdbc.sql("""
+                SELECT message_id AS messageId, training_id AS trainingId,
+                       sender_id AS senderId, sender_name AS senderName,
+                       client_id AS clientId, seq, content, create_time AS createTime
+                FROM chat_message
+                WHERE training_id = :tid AND client_id = :cid
+                """)
+                .param("tid", trainingId).param("cid", clientId)
+                .query().listOfRows().stream().findFirst();
+    }
+
     /** 历史消息；lastId 非空时只取该 id 之后的消息（增量拉取），否则取最新 limit 条倒序再翻正 */
     public List<Map<String, Object>> selectMessages(Long trainingId, Long lastId, int limit) {
         int size = Math.min(Math.max(limit, 1), 200);
+        String columns = "message_id AS messageId, training_id AS trainingId, "
+                + "sender_id AS senderId, sender_name AS senderName, "
+                + "client_id AS clientId, seq, content, create_time AS createTime";
         if (lastId != null && lastId > 0) {
-            return jdbc.sql("""
-                    SELECT message_id AS messageId, training_id AS trainingId,
-                           sender_id AS senderId, sender_name AS senderName,
-                           content, create_time AS createTime
-                    FROM chat_message
-                    WHERE training_id = :tid AND message_id > :lastId
-                    ORDER BY message_id ASC
-                    LIMIT :limit
-                    """)
+            return jdbc.sql("SELECT " + columns + " FROM chat_message "
+                            + "WHERE training_id = :tid AND message_id > :lastId "
+                            + "ORDER BY message_id ASC LIMIT :limit")
                     .param("tid", trainingId).param("lastId", lastId).param("limit", size)
                     .query().listOfRows();
         }
         // 首次进入：取最新 size 条，倒序查出后在 Service 里翻转成正序
-        return jdbc.sql("""
-                SELECT message_id AS messageId, training_id AS trainingId,
-                       sender_id AS senderId, sender_name AS senderName,
-                       content, create_time AS createTime
-                FROM chat_message
-                WHERE training_id = :tid
-                ORDER BY message_id DESC
-                LIMIT :limit
-                """)
+        return jdbc.sql("SELECT " + columns + " FROM chat_message "
+                        + "WHERE training_id = :tid "
+                        + "ORDER BY message_id DESC LIMIT :limit")
                 .param("tid", trainingId).param("limit", size)
                 .query().listOfRows();
     }
