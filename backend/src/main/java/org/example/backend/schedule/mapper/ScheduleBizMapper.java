@@ -150,14 +150,16 @@ public class ScheduleBizMapper {
                 .update();
     }
 
-    /** 写入一条系统群消息（message_type=2），返回消息主键 */
-    public Long insertSystemMessage(Long trainingId, String senderName, String content) {
+    /** 写入一条系统群消息（message_type=2），返回消息主键；seq 由调用方按群发号 */
+    public Long insertSystemMessage(Long trainingId, String senderName, String content, Long seq) {
         jdbc.sql("""
-                INSERT INTO chat_message(training_id, sender_id, sender_name, content, message_type)
-                VALUES (:tid, 0, :sname, :content, 2)
+                INSERT INTO chat_message(training_id, sender_id, sender_name, client_id, seq, content, message_type)
+                VALUES (:tid, 0, :sname, :cid, :seq, :content, 2)
                 """)
                 .param("tid", trainingId)
                 .param("sname", senderName)
+                .param("cid", null)
+                .param("seq", seq)
                 .param("content", content)
                 .update();
         Long id = jdbc.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
