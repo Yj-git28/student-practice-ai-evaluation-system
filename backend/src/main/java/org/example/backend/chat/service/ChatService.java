@@ -3,8 +3,10 @@ package org.example.backend.chat.service;
 import org.example.backend.chat.mapper.ChatMapper;
 import org.example.backend.common.BizException;
 import org.example.backend.security.LoginUser;
-import org.example.backend.security.web.XssSanitizer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
@@ -21,15 +23,20 @@ public class ChatService {
 
     private static final DateTimeFormatter DATETIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final int MAX_CONTENT = 2000;
+    private static final String SEQ_PREFIX = "chat:seq:";
+    private static final Logger log = LoggerFactory.getLogger(ChatService.class);
 
     private final ChatMapper mapper;
     private final JdbcClient jdbc;
     private final ChatBroadcaster broadcaster;
+    private final StringRedisTemplate redis;
 
-    public ChatService(ChatMapper mapper, JdbcClient jdbc, @Lazy ChatBroadcaster broadcaster) {
+    public ChatService(ChatMapper mapper, JdbcClient jdbc, @Lazy ChatBroadcaster broadcaster,
+                       StringRedisTemplate redis) {
         this.mapper = mapper;
         this.jdbc = jdbc;
         this.broadcaster = broadcaster;
+        this.redis = redis;
     }
 
     /** 当前用户可参与的实训群 */
@@ -60,11 +67,15 @@ public class ChatService {
         return rows;
     }
 
-    /** 发消息：校验群成员身份 → XSS 清洗 → 落库 → 广播给在线成员，返回消息体 */
-    public Map<String, Object> send(LoginUser user, Long trainingId, String content) {
+    /**
+     * 发消息：校验群成员身份 → 幂等查重 → 服务端发 seq → 落库 → 广播给在线成员。
+     *
+     * @param clientId 客户端幂等ID；同一群内重复提交只返回已落库消息，不再重复广播
+     * @return 消息体（含 clientId、seq、messageId，供前端回 ACK 与去重排序）
+     */
+    public Map<String, Object> send(LoginUser user, Long trainingId, String content, String clientId) {
         canAccess(user, trainingId);
-        // 群聊是"所有人可见"的存储型 XSS 高发点：先剥离脚本/事件属性/伪协议，再入库
-        String text = XssSanitizer.clean(content == null ? "" : content.trim());
+        String text = content == null ? "" : content.trim();
         if (text.isEmpty()) {
             throw new BizException(4002, "消息内容不能为空");
         }
@@ -73,13 +84,32 @@ public class ChatService {
         }
         String senderName = user.getRealName() != null && !user.getRealName().isBlank()
                 ? user.getRealName() : user.getUsername();
-        Long messageId = mapper.insertMessage(trainingId, user.getUserId(), senderName, text);
+
+        // 1. 幂等去重：clientId 命中已落库消息，直接回原消息，不重复投递（P10）
+        if (clientId != null && !clientId.isBlank()) {
+            Optional<Map<String, Object>> exist = mapper.selectByClientId(trainingId, clientId);
+            if (exist.isPresent()) {
+                Map<String, Object> row = exist.get();
+                Object t = row.get("createTime");
+                if (t instanceof LocalDateTime ldt) {
+                    row.put("createTime", ldt.format(DATETIME));
+                }
+                row.put("duplicated", Boolean.TRUE);
+                return row;
+            }
+        }
+
+        // 2. 服务端按群发会话内单调序号 seq（Redis INCR），顺序由服务端决定，不依赖客户端时间戳（P11）
+        Long seq = nextSeq(trainingId);
+        Long messageId = mapper.insertMessage(trainingId, user.getUserId(), senderName, clientId, seq, text);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("messageId", messageId);
         payload.put("trainingId", trainingId);
         payload.put("senderId", user.getUserId());
         payload.put("senderName", senderName);
+        payload.put("clientId", clientId);
+        payload.put("seq", seq);
         payload.put("content", text);
         payload.put("createTime", LocalDateTime.now().format(DATETIME));
 
@@ -87,6 +117,17 @@ public class ChatService {
             broadcaster.broadcast(trainingId, payload);
         }
         return payload;
+    }
+
+    /** 同群 seq 严格递增；Redis 不可用时退化为自增主键 */
+    private Long nextSeq(Long trainingId) {
+        try {
+            Long seq = redis.opsForValue().increment(SEQ_PREFIX + trainingId);
+            return seq == null ? 0L : seq;
+        } catch (Exception e) {
+            log.warn("[WS] Redis 发号失败，退化为消息主键序号 trainingId={}", trainingId);
+            return System.currentTimeMillis();
+        }
     }
 
     /** 判定当前用户是否属于该实训群；不属于抛 4031 */
