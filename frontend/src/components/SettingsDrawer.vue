@@ -124,7 +124,17 @@ async function sendCode() {
       captchaBox.value?.refresh()
       return
     }
-    ElMessage.success('验证码已发送到新邮箱')
+    if (res.data?.mock) {
+      if (res.data.code) code.value = res.data.code
+      ElMessage.warning({
+        message: res.data.code
+          ? `未配置邮件服务（演示模式），本次验证码：${res.data.code}（已自动填入）`
+          : '未配置邮件服务（演示模式），验证码仅输出到后端日志',
+        duration: 8000
+      })
+    } else {
+      ElMessage.success('验证码已发送到新邮箱')
+    }
     startCountdown()
   } catch (e) {
     ElMessage.error('发送失败')

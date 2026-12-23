@@ -1,10 +1,11 @@
 import { defineStore } from 'pinia'
 import request from '@/utils/request'
+import { getToken, setToken, clearToken } from '@/utils/token'
 
 export const useUserStore = defineStore('user', {
   state() {
     return {
-      token: localStorage.getItem('token') || '',
+      token: getToken(),
       userId: null,
       username: '',
       realName: '',
@@ -21,7 +22,7 @@ export const useUserStore = defineStore('user', {
   actions: {
     setToken(val) {
       this.token = val
-      localStorage.setItem('token', val)
+      setToken(val)
     },
 
     async login(form) {
@@ -37,6 +38,7 @@ export const useUserStore = defineStore('user', {
         captchaAnswer: captcha?.answer
       })
       if (res.code !== 200) throw new Error(res.msg)
+      return res
     },
 
     async loginByEmail({ email, code }) {
@@ -52,6 +54,7 @@ export const useUserStore = defineStore('user', {
         captchaAnswer: captcha?.answer
       })
       if (res.code !== 200) throw new Error(res.msg)
+      return res
     },
 
     async register({ username, email, password, code, roleId, inviteCode }) {
@@ -100,7 +103,7 @@ export const useUserStore = defineStore('user', {
       this.permissions = []
       this.roles = []
       this.dataScope = ''
-      localStorage.removeItem('token')
+      clearToken()
     },
 
     /**

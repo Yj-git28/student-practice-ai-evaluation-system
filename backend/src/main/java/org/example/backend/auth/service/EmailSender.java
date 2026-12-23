@@ -71,6 +71,11 @@ public class EmailSender {
                 && StringUtils.hasText(from);
     }
 
+    /** 当前是否处于 mock 模式（未配置 SMTP，验证码仅输出到后端日志） */
+    public boolean isMock() {
+        return !isRealConfigured();
+    }
+
     private void sendViaSmtp(String email, String subject, String htmlContent) {
         try {
             MimeMessage message = mailSender.createMimeMessage();

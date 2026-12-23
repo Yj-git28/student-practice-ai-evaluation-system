@@ -53,8 +53,6 @@ docs/_rbac_build/
 *.pfx
 *.key
 **/key.pem
-# 例外：deploy/docker 自包含包需要带上本地演示 HTTPS 私钥
-!deploy/docker/cert/key.pem
 
 # ES 容器运行时数据（不入库）
 deploy/docker/es-data/
@@ -63,3 +61,4 @@ deploy/docker/es-data/
 .env
 deploy/docker/.env
 !deploy/docker/.env.example
+deploy/docker/backend/app.jar

@@ -123,14 +123,14 @@
     <div class="badges">
       <span class="badge">服务状态 <b id="svc">检测中…</b></span>
       <span class="badge">后端实例 <b id="nodes">2</b></span>
-      <span class="badge">入口 <b>https://localhost/demo.html</b></span>
+      <span class="badge">入口 <b>http://localhost/demo.html</b></span>
     </div>
   </header>
 
   <!-- 架构图 -->
   <section class="panel">
     <h2><span class="num">◎</span> 部署架构总览</h2>
-    <p class="desc">浏览器经 HTTPS 访问 Nginx，Nginx 负责静态资源直出与动态请求反代，后端池由两台实例组成。</p>
+    <p class="desc">浏览器经 HTTP 访问 Nginx，Nginx 负责静态资源直出与动态请求反代，后端池由两台实例组成。</p>
     <svg class="arch" viewBox="0 0 1040 250" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
@@ -140,12 +140,12 @@
       <g class="node">
         <rect x="10" y="95" width="150" height="60" rx="12"/>
         <text x="85" y="122" text-anchor="middle">浏览器</text>
-        <text x="85" y="141" text-anchor="middle" class="sm">https://localhost</text>
+        <text x="85" y="141" text-anchor="middle" class="sm">http://localhost</text>
       </g>
       <g class="node">
         <rect x="250" y="95" width="165" height="60" rx="12"/>
         <text x="332" y="122" text-anchor="middle">Nginx</text>
-        <text x="332" y="141" text-anchor="middle" class="sm">:443  SSL</text>
+        <text x="332" y="141" text-anchor="middle" class="sm">:80  HTTP</text>
       </g>
       <g class="node">
         <rect x="500" y="18" width="200" height="58" rx="12"/>
@@ -234,7 +234,7 @@
     <p class="desc"><span class="tag">/api/</span> 与 <span class="tag">/ws</span> 请求由 Nginx 反向代理到后端，并携带真实 IP、Host 等请求头；WebSocket 额外处理 Upgrade 握手。</p>
     <div class="chain">
       <div class="hop" id="h0">浏览器<small>发起 /api/test</small></div><span class="arrow">→</span>
-      <div class="hop" id="h1">Nginx<small>:443 反代</small></div><span class="arrow">→</span>
+      <div class="hop" id="h1">Nginx<small>:80 反代</small></div><span class="arrow">→</span>
       <div class="hop" id="h2">backend_pool<small>负载均衡</small></div><span class="arrow">→</span>
       <div class="hop" id="h3">后端实例<small>业务处理</small></div>
     </div>

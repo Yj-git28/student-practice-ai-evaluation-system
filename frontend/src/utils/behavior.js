@@ -1,11 +1,16 @@
 import request from './request'
+import { getToken } from './token'
 
 const queue = []
 const MAX_BATCH = 10
 const FLUSH_INTERVAL = 5000
 const MAX_QUEUE = 100
 
+const hasToken = () => !!getToken()
+
 function addEvent(event) {
+  // 未登录不采集，避免埋点请求在登录页反复 401
+  if (!hasToken()) return
   const now = new Date()
   queue.push({
     eventType: event.eventType || 'CLICK',
@@ -29,10 +34,20 @@ function addEvent(event) {
 
 async function flush() {
   if (!queue.length) return
+  // 未登录直接丢弃待发送事件，否则定时器每 5 秒发一次无 token 请求触发 401 弹窗
+  if (!hasToken()) {
+    queue.length = 0
+    return
+  }
   const events = queue.splice(0, MAX_BATCH)
   try {
-    await request.post('/stats/events', { events }, { skipBehaviorTrack: true })
+    await request.post('/stats/events', { events }, { skipBehaviorTrack: true, skipAuthHandler: true })
   } catch (e) {
+    // 401 说明登录态已失效，丢弃队列，不再重试，防止“登录已过期”循环弹窗
+    if (e?.response?.status === 401 || !hasToken()) {
+      queue.length = 0
+      return
+    }
     queue.unshift(...events)
   }
 }

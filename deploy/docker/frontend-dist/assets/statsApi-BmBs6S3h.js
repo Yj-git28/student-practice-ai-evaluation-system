@@ -1,0 +1,1 @@
+import{i as e}from"./router-Ce6Kk-RB.js";function t(){return e.get(`/stats/teacher/overview`)}function n(){return e.get(`/stats/teacher/student-submits`)}function r(){return e.get(`/stats/admin/overview`)}function i(){return e.get(`/stats/admin/student-submits`)}function a(){return e.get(`/stats/admin/failed-apis`)}export{n as a,t as i,r as n,i as r,a as t};

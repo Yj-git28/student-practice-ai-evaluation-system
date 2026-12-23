@@ -487,12 +487,22 @@ public class TrainingResultService {
             return cached;
         }
 
+        // 图片/老 doc 等没有可解析正文的材料：绝不能套用 70~85 的模拟分，
+        // 否则一张与实训无关的截图也会拿到“基本合格”的分数，误导学生和教师。
+        String text = extractText(storedFile, suffixOf(fileName));
+        if (text == null || text.replaceAll("\\s+", "").isEmpty()) {
+            Map<String, Object> unverified = new LinkedHashMap<>();
+            unverified.put("aiScore", 0);
+            unverified.put("aiComment", "未能从材料中解析出正文（仅支持 docx/pdf/pptx），AI 无法核验内容与实训要求的匹配度，请教师人工复核。");
+            return unverified;
+        }
+
         Map<String, Object> value = null;
         if (aiClient.available()) {
             try {
-                value = aiClient.evaluate(fileName, extractText(storedFile, suffixOf(fileName)));
+                value = aiClient.evaluate(fileName, text);
             } catch (Exception e) {
-                log.warn("AI 调用失败，降级为本地模拟打分：{}", e.getMessage());
+                log.warn("AI 调用失败，降级为本地模拟打分：{}", e.toString());
             }
         }
         if (value == null) {

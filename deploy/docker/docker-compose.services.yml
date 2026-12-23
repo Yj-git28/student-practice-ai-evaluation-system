@@ -20,13 +20,10 @@ services:
     container_name: group10-nginx
     ports:
       - "80:80"
-      - "443:443"
     volumes:
       # 前端构建产物（已复制到本目录，发给别人无需前端源码）
       - ./frontend-dist:/usr/share/nginx/html:ro
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      # HTTPS 证书（cert.pem + key.pem + mkcert-rootCA.pem）
-      - ./cert:/etc/nginx/cert:ro
     depends_on:
       backend1:
         condition: service_healthy
@@ -86,6 +83,17 @@ services:
       APP_STORAGE_COS_SECRET_KEY: ${COS_SECRET_KEY:-}
       APP_STORAGE_COS_BUCKET: ${COS_BUCKET:-}
       APP_STORAGE_COS_REGION: ${COS_REGION:-ap-chengdu}
+      # ---- 邮件 SMTP：留空 → mock 模式（验证码进后端日志）；填齐 → 真实发信 ----
+      # 163: MAIL_HOST=smtp.163.com, MAIL_PORT=465；QQ: smtp.qq.com, 465
+      # MAIL_PASSWORD 必须填邮箱「授权码」，不是登录密码
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-465}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_SSL: ${MAIL_SSL:-true}
+      MAIL_AUTH: ${MAIL_AUTH:-true}
+      MAIL_STARTTLS: ${MAIL_STARTTLS:-true}
       # ---- 实例标识：负载均衡演示时用于区分请求落到哪台后端 ----
       APP_INSTANCE_ID: backend-1
     volumes: &backend-volumes

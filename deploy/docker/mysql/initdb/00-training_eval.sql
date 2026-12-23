@@ -131,11 +131,15 @@ CREATE TABLE `chat_message` (
   `training_id` bigint NOT NULL COMMENT '实训任务ID，关联 training.training_id',
   `sender_id` bigint NOT NULL COMMENT '发送人ID，关联 sys_user.user_id',
   `sender_name` varchar(32) NOT NULL COMMENT '发送人姓名快照',
+  `client_id` varchar(64) DEFAULT NULL COMMENT '客户端幂等ID',
+  `seq` bigint NOT NULL DEFAULT '0' COMMENT '会话内单调序号',
   `content` varchar(2000) NOT NULL COMMENT '消息文本',
   `message_type` tinyint NOT NULL DEFAULT '1' COMMENT '消息类型：1=文本',
   `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发送时间',
   PRIMARY KEY (`message_id`),
-  KEY `idx_chat_training` (`training_id`,`message_id`)
+  UNIQUE KEY `uk_chat_client` (`training_id`,`client_id`),
+  KEY `idx_chat_training` (`training_id`,`message_id`),
+  KEY `idx_chat_seq` (`training_id`,`seq`)
 ) ENGINE=InnoDB AUTO_INCREMENT=12 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='实训群聊消息';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -1048,3 +1052,6 @@ USE `training_eval`;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
 -- Dump completed on 2026-12-16 21:15:11
+
+-- V16 群聊可靠性：老消息 seq 回填
+UPDATE `chat_message` SET `seq` = `message_id` WHERE `seq` = 0;

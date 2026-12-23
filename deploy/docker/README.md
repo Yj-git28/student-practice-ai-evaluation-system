@@ -31,8 +31,10 @@ docker compose -f docker-compose.services.yml up -d --build
 启动后浏览器打开：
 
 ```text
-https://localhost
+http://localhost
 ```
+
+> 纯 HTTP 部署，无需任何证书配置，干净环境一键启动即可直接访问。
 
 > 另一个 `docker-compose.yml` 是早期版本（仅 Redis + Kafka + ES），保留作参考，日常用上面那个即可。
 
@@ -40,7 +42,7 @@ https://localhost
 
 | 服务 | 容器名 | 镜像 | 宿主机端口 | 说明 |
 |---|---|---|---|---|
-| Nginx | group10-nginx | nginx:1.25-alpine | 80 / 443 | 托管前端 `frontend-dist` + 反代 /api、/ws 到**容器内**后端；80 跳 443 HTTPS |
+| Nginx | group10-nginx | nginx:1.25-alpine | 80 | 托管前端 `frontend-dist` + 反代 /api、/ws 到**容器内**后端；纯 HTTP 无需证书 |
 | 后端 | group10-backend | 自建（JDK17 + fat jar） | 8080 | Spring Boot 应用，连接全部走容器网络服务名 |
 | Kafka | group10-kafka | apache/kafka:3.7.0 | 9092 | KRaft 单节点，双监听（容器 `kafka:9092` / 宿主机 `127.0.0.1:9092`） |
 | Redis | group10-redis | redis:7-alpine | 6379 | 无密码 |
@@ -50,7 +52,7 @@ https://localhost
 数据流：
 
 ```text
-浏览器 → Nginx(443) → backend:8080 → mysql / redis / kafka / elasticsearch（容器服务名）
+浏览器 → Nginx(80) → backend:8080 → mysql / redis / kafka / elasticsearch（容器服务名）
 ```
 
 ## 只发这个 docker 文件夹可以吗？
@@ -61,7 +63,6 @@ https://localhost
 deploy/docker/
 ├─ docker-compose.services.yml
 ├─ nginx/nginx.conf
-├─ cert/                  # cert.pem、key.pem、mkcert-rootCA.pem
 ├─ frontend-dist/         # 前端构建产物
 ├─ backend/               # 后端 Dockerfile + app.jar（已构建好的 fat jar）
 ├─ es/                    # ES 镜像构建上下文（Dockerfile + 插件）
@@ -71,7 +72,7 @@ deploy/docker/
 
 对方解压到任意目录后，按上面"情况 A"先 `docker load -i group10-all-images.tar` 再 `docker compose -f docker-compose.services.yml up -d` 即可，无需后端源码、无需 JDK/Maven。
 
-HTTPS 安全锁：证书由 mkcert 本地 CA 签发。若希望对方浏览器也显示安全锁，把 `cert/mkcert-rootCA.pem` 导入"受信任的根证书颁发机构"。不导入也能用，只是浏览器提示不安全。
+无需安装任何证书：Nginx 只监听 80 端口提供纯 HTTP 服务，任何人拿到镜像包后都能一键启动并用 `http://localhost` 直接访问。
 
 ## 后端是怎么容器化的
 
@@ -187,8 +188,8 @@ docker compose -f docker-compose.services.yml restart backend
 # 后端直连
 curl http://127.0.0.1:8080/api/auth/captcha        # 应 200
 
-# 经 Nginx HTTPS
-curl -k -I https://localhost                        # 应 200
+# 经 Nginx HTTP
+curl -I http://localhost                            # 应 200
 
 # Redis → PONG
 docker exec group10-redis redis-cli ping
@@ -199,7 +200,7 @@ curl http://127.0.0.1:9200/_cat/indices?v
 # MySQL（应看到 training_eval）
 docker exec -e MYSQL_PWD=<root密码> group10-mysql mysql -uroot -e "SHOW DATABASES;"
 
-# 浏览器打开 https://localhost，登录后用顶部全局搜索框搜"实训"应命中 26 条
+# 浏览器打开 http://localhost，登录后用顶部全局搜索框搜"实训"应命中 26 条
 ```
 
 容器内服务连通性可在 backend 容器里验证：
@@ -217,9 +218,23 @@ docker exec group10-backend getent hosts mysql redis kafka elasticsearch
 
 `docker compose down` 都不删；只有 `down -v` 清空 Docker 卷。
 
+## 后端 jar 构建（从源码部署时）
+
+`deploy/docker/backend/app.jar` 是 102MB 的构建产物，超过 GitHub 单文件 100MB 限制，因此**不随仓库分发**（已在 `.gitignore` 中忽略）。本地已打包好的 jar 不受影响，可直接用于 Docker 构建；从 GitHub 克隆后按下面两步生成 jar 再启动：
+
+```bash
+# 1. 在项目根目录打包后端（需要 JDK 17 + Maven）
+mvn -f backend/pom.xml -q package -DskipTests
+cp backend/target/backend-0.0.1-SNAPSHOT.jar deploy/docker/backend/app.jar
+
+# 2. 回到 deploy/docker 目录启动
+cd deploy/docker
+docker compose -f docker-compose.services.yml up -d --build
+```
+
 ## 注意事项
 
 - ES 首次构建要从 elastic.co 拉基础镜像并下载 smartcn 插件，需要外网。
 - **启动容器 ES 前先停掉本机独立安装的 ES**，否则 9200 端口冲突。
-- 需要空闲端口：80 / 443 / 8080 / 3307 / 6379 / 9092 / 9200。
+- 需要空闲端口：80 / 8080 / 3307 / 6379 / 9092 / 9200。
 - Docker 安装在 C 盘还是 D 盘不影响使用（本项目已用目录联接迁到 D 盘，对包无影响）。

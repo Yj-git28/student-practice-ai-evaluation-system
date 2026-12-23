@@ -11,6 +11,8 @@
  *   page_view / page_stay / screen_view / search / submit / review / view_training / click
  */
 
+import { getToken } from './token'
+
 const FLUSH_INTERVAL = 5000
 const MAX_BATCH = 20
 const ENDPOINT = '/api/behavior/report'
@@ -36,7 +38,7 @@ function ensureClientId() {
 export function track(eventType, payload = {}) {
   if (!eventType) return
   // 未登录不采集：后端 /api/** 需要鉴权，发了也是 401
-  if (!localStorage.getItem('token')) return
+  if (!getToken()) return
 
   queue.push({
     eventType,
@@ -65,7 +67,7 @@ export function flush() {
 
   const events = queue
   queue = []
-  const token = localStorage.getItem('token')
+  const token = getToken()
   if (!token) return
 
   try {

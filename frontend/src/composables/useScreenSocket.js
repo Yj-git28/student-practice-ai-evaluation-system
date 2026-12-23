@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { getToken } from '@/utils/token'
 
 /**
  * 大屏实时连接（解决"假连接"和"断流静默定格"）。
@@ -46,7 +47,7 @@ export function useScreenSocket({ onSnapshot, onStatusChange } = {}) {
 
   function buildUrl() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    const token = localStorage.getItem('token') || ''
+    const token = getToken()
     const qs = new URLSearchParams({ token })
     if (role.value) qs.set('role', role.value)
     return `${proto}://${location.host}/ws/screen?${qs.toString()}`

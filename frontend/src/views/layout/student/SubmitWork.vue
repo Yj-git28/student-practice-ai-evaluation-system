@@ -274,6 +274,8 @@ async function uploadChunkWithRetry(uploadId, index, md5, blob) {
       return
     } catch (e) {
       lastErr = e
+      // 413 是请求体超限，重试无用，立即中止；由 request 拦截器提示“文件过大”
+      if (e?.response?.status === 413) throw e
       if (attempt < CHUNK_RETRY) {
         await new Promise(r => setTimeout(r, 500 * (attempt + 1)))
       }

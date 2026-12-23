@@ -109,7 +109,7 @@ public class AuthService {
     }
 
     /** 发送邮箱登录验证码（6 位，5 分钟有效，60 秒限流）；必须先通过人机验证 */
-    public void sendLoginCode(String email, String captchaId, String captchaAnswer) {
+    public String sendLoginCode(String email, String captchaId, String captchaAnswer) {
         requireCaptcha(captchaId, captchaAnswer);
         if (email == null || !email.matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
             throw new BizException(4002, "邮箱格式不正确");
@@ -126,6 +126,7 @@ public class AuthService {
 
         // 未配置 SMTP 时走 mock（日志输出），配置后走真实发送
         emailSender.send(email, code);
+        return code;
     }
 
     /** 邮箱验证码登录：校验并消费验证码，成功后签发 JWT */
@@ -144,7 +145,7 @@ public class AuthService {
     }
 
     /** 发送注册验证码：邮箱必须未被注册；必须先通过人机验证 */
-    public void sendRegisterCode(String email, String captchaId, String captchaAnswer) {
+    public String sendRegisterCode(String email, String captchaId, String captchaAnswer) {
         requireCaptcha(captchaId, captchaAnswer);
         if (email == null || !email.matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
             throw new BizException(4002, "邮箱格式不正确");
@@ -158,6 +159,7 @@ public class AuthService {
         String code = String.valueOf(ThreadLocalRandom.current().nextInt(100000, 1000000));
         codeMapper.save(email, code, 300);
         emailSender.send(email, code);
+        return code;
     }
 
     /** 邮箱注册：校验验证码 → 创建学生账号 → 返回 token */
@@ -212,7 +214,7 @@ public class AuthService {
     }
 
     /** 已登录用户发送换绑邮箱验证码：新邮箱不能被其他账号占用；必须先通过人机验证 */
-    public void sendBindCode(Long userId, String newEmail, String captchaId, String captchaAnswer) {
+    public String sendBindCode(Long userId, String newEmail, String captchaId, String captchaAnswer) {
         requireCaptcha(captchaId, captchaAnswer);
         if (newEmail == null || !newEmail.matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
             throw new BizException(4002, "邮箱格式不正确");
@@ -231,6 +233,7 @@ public class AuthService {
         String code = String.valueOf(ThreadLocalRandom.current().nextInt(100000, 1000000));
         codeMapper.save(newEmail, code, 300);
         emailSender.send(newEmail, code);
+        return code;
     }
 
     /**

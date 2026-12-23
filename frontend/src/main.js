@@ -6,6 +6,10 @@ import ElementPlus, { ElMessage } from 'element-plus'
 import 'element-plus/dist/index.css'
 import hasPerm from '@/directives/hasPerm'
 import { initTracker } from '@/utils/tracker'
+import { clearLegacyToken } from '@/utils/token'
+
+// 启动即清除历史遗留的 localStorage token，确保新会话必须从登录页进入
+clearLegacyToken()
 
 const app = createApp(App)
 const pinia = createPinia()

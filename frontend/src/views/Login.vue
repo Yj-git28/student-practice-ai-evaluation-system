@@ -141,6 +141,22 @@ const emailCaptchaBox = ref(null)
 const regCaptchaBox = ref(null)
 const forgotCaptchaBox = ref(null)
 
+/** 发码结果提示：未配置 SMTP 时回显并自动填入验证码，方便本地/答辩演示完成注册 */
+function notifyCodeSent(res, targetForm) {
+  if (res?.data?.mock) {
+    const code = res.data.code || ''
+    if (code && targetForm) targetForm.value.code = code
+    ElMessage.warning({
+      message: code
+        ? `未配置邮件服务（演示模式），本次验证码：${code}${targetForm ? '（已自动填入）' : ''}`
+        : '未配置邮件服务（演示模式），验证码仅输出到后端日志',
+      duration: 8000
+    })
+  } else {
+    ElMessage.success('验证码已发送，请查收邮箱')
+  }
+}
+
 /** 发码前统一校验：邮箱 + 人机验证都填了才发 */
 function checkCaptcha(captcha) {
   if (!captcha.value.captchaId || !captcha.value.answer) {
@@ -176,8 +192,8 @@ const handleSendCode = async () => {
   }
   if (!checkCaptcha(emailCaptcha)) return
   try {
-    await userStore.sendEmailCode(emailForm.value.email, emailCaptcha.value)
-    ElMessage.success('验证码已发送，请查收邮箱')
+    const res = await userStore.sendEmailCode(emailForm.value.email, emailCaptcha.value)
+    notifyCodeSent(res, emailForm)
     countdown.value = 60
     const timer = setInterval(() => {
       countdown.value--
@@ -211,8 +227,8 @@ const handleSendRegCode = async () => {
   }
   if (!checkCaptcha(regCaptcha)) return
   try {
-    await userStore.sendRegisterCode(regForm.value.email, regCaptcha.value)
-    ElMessage.success('验证码已发送，请查收邮箱')
+    const res = await userStore.sendRegisterCode(regForm.value.email, regCaptcha.value)
+    notifyCodeSent(res, regForm)
     regCountdown.value = 60
     const timer = setInterval(() => {
       regCountdown.value--
@@ -275,8 +291,8 @@ const handleSendForgotCode = async () => {
   }
   if (!checkCaptcha(forgotCaptcha)) return
   try {
-    await userStore.sendEmailCode(forgotForm.value.email, forgotCaptcha.value)
-    ElMessage.success('验证码已发送，请查收邮箱')
+    const res = await userStore.sendEmailCode(forgotForm.value.email, forgotCaptcha.value)
+    notifyCodeSent(res, forgotForm)
     forgotCountdown.value = 60
     const timer = setInterval(() => {
       forgotCountdown.value--
